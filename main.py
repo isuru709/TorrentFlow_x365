@@ -1268,13 +1268,19 @@ class TorrentManager:
                     logger.info(f"[DELETE] Removed {removed_count}/{len(files_entry)} completed files")
 
             # Remove .fastresume file
-            resume_path = STATE_DIR / f"{torrent_id}.fastresume"
-            resume_path.unlink(missing_ok=True)
+            try:
+                resume_path = STATE_DIR / f"{torrent_id}.fastresume"
+                resume_path.unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning(f"[DELETE] Could not remove .fastresume for {torrent_id}: {e}")
             
             # Remove .torrent file
-            metadata = self.torrent_metadata.get(torrent_id, {})
-            if 'torrent_file' in metadata:
-                Path(metadata['torrent_file']).unlink(missing_ok=True)
+            try:
+                metadata = self.torrent_metadata.get(torrent_id, {})
+                if 'torrent_file' in metadata:
+                    Path(metadata['torrent_file']).unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning(f"[DELETE] Could not remove .torrent file for {torrent_id}: {e}")
 
             # Purge from all in-memory dicts
             self.completed_torrents.pop(torrent_id, None)
@@ -1282,8 +1288,11 @@ class TorrentManager:
             self.torrent_metadata.pop(torrent_id, None)
 
             # Remove cached zip if present
-            zip_path = TEMP_DIR / f"{torrent_id}.zip"
-            zip_path.unlink(missing_ok=True)
+            try:
+                zip_path = TEMP_DIR / f"{torrent_id}.zip"
+                zip_path.unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning(f"[DELETE] Could not remove cached zip for {torrent_id}: {e}")
             
             # Persist state.json
             self._save_state_json()
@@ -1318,17 +1327,26 @@ class TorrentManager:
                             logger.warning(f"[DELETE] Could not wipe orphan directory {sp}: {e}")
             
             # Remove .fastresume file
-            resume_path = STATE_DIR / f"{torrent_id}.fastresume"
-            resume_path.unlink(missing_ok=True)
+            try:
+                resume_path = STATE_DIR / f"{torrent_id}.fastresume"
+                resume_path.unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning(f"[DELETE] Could not remove .fastresume for {torrent_id}: {e}")
             
             # Remove .torrent file
-            metadata = self.torrent_metadata.get(torrent_id, {})
-            if 'torrent_file' in metadata:
-                Path(metadata['torrent_file']).unlink(missing_ok=True)
+            try:
+                metadata = self.torrent_metadata.get(torrent_id, {})
+                if 'torrent_file' in metadata:
+                    Path(metadata['torrent_file']).unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning(f"[DELETE] Could not remove .torrent file for {torrent_id}: {e}")
             
             # Remove cached zip
-            zip_path = TEMP_DIR / f"{torrent_id}.zip"
-            zip_path.unlink(missing_ok=True)
+            try:
+                zip_path = TEMP_DIR / f"{torrent_id}.zip"
+                zip_path.unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning(f"[DELETE] Could not remove cached zip for {torrent_id}: {e}")
             
             # Purge from all in-memory dicts
             self.completed_torrents.pop(torrent_id, None)
@@ -1875,8 +1893,25 @@ async def get_torrent(torrent_id: str):
 @app.delete("/api/torrents/{torrent_id}")
 async def delete_torrent(torrent_id: str, delete_files: bool = False):
     """Remove a torrent"""
-    await torrent_manager.remove_torrent(torrent_id, delete_files)
-    return {"success": True, "message": "Torrent removed"}
+    try:
+        await torrent_manager.remove_torrent(torrent_id, delete_files)
+        return {"success": True, "message": "Torrent removed"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting torrent {torrent_id}: {e}")
+        # Still try to clean up from in-memory dicts so the UI is consistent
+        torrent_manager.torrents.pop(torrent_id, None)
+        torrent_manager.completed_torrents.pop(torrent_id, None)
+        torrent_manager.completed_files.pop(torrent_id, None)
+        torrent_manager.torrent_metadata.pop(torrent_id, None)
+        torrent_manager._pending_removals.discard(torrent_id)
+        try:
+            torrent_manager._save_state_json()
+            await torrent_manager.broadcast_update()
+        except Exception:
+            pass
+        return {"success": True, "message": "Torrent removed (some files may remain on disk)"}
 
 @app.post("/api/torrents/{torrent_id}/pause")
 async def pause_download(torrent_id: str):
