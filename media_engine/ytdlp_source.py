@@ -13,7 +13,7 @@ from .cookie_manager import CookieManager
 
 
 logger = logging.getLogger("yt-dlp-source")
-
+DEFAULT_MEDIA_FORMAT = "bestvideo*+bestaudio/best"
 
 # Check if aria2c is available for multi-connection downloads.
 ARIA2C_AVAILABLE = shutil.which("aria2c") is not None
@@ -39,7 +39,7 @@ class YtDlpSource:
         self,
         job_id: str,
         url: str,
-        format_id: str,
+        format_id: Optional[str],
         save_dir: Path,
         embed_subs: bool,
         cookie_path: Optional[Path] = None,
@@ -47,7 +47,10 @@ class YtDlpSource:
     ):
         self.job_id = job_id
         self.url = url
-        self.format_id = format_id
+        self.format_id = (
+            (format_id or "").strip()
+            or DEFAULT_MEDIA_FORMAT
+        )
         self.save_dir = save_dir
         self.embed_subs = embed_subs
         self.cookie_path = cookie_path
@@ -226,23 +229,12 @@ class YtDlpSource:
                 ]
             }
 
-        # Preserve the existing quality-selection behavior.
+        # Automatically select the best available quality.
+        ydl_opts['format'] = self.format_id
+
+        # Preserve the existing playlist limit.
         if self.is_playlist:
-
-            ydl_opts['format'] = (
-                self.format_id
-                or 'bestvideo+bestaudio/best'
-            )
-
-            # Maximum 50 videos.
             ydl_opts['playlistend'] = 50
-
-        else:
-
-            ydl_opts['format'] = (
-                self.format_id
-                or 'bestvideo+bestaudio/best'
-            )
 
         # Subtitle configuration.
         if self.embed_subs:
