@@ -63,6 +63,47 @@ class YtDlpSource:
         self._completed_files = []
         self._error = None
 
+
+    @staticmethod
+    def _friendly_error(error: Exception) -> str:
+
+        message = str(error).lower()
+
+        if (
+            "sign in to confirm" in message
+            or "not a bot" in message
+        ):
+            return (
+                "YouTube requires authentication for this "
+                "request. Anonymous downloading is unavailable."
+            )
+
+        if "private video" in message:
+            return "This video is private."
+
+        if "video unavailable" in message:
+            return "This video is unavailable."
+
+        if "requested format is not available" in message:
+            return "The requested video quality is unavailable."
+
+        if "http error 429" in message:
+            return "Too many requests. Please try again later."
+
+        if "http error 403" in message:
+            return "The media provider denied access."
+
+        if "unsupported url" in message:
+            return "This media URL is unsupported."
+
+        if "no space left on device" in message:
+            return "Insufficient server storage."
+
+        if "timed out" in message:
+            return "The media provider connection timed out."
+
+        return "Media download failed. Please check the URL."
+
     @staticmethod
     def _base_opts() -> dict:
         """Common options for media extraction and downloading."""
@@ -278,11 +319,17 @@ class YtDlpSource:
 
             except Exception as e:
 
-                logger.error(f"yt-dlp error: {e}")
+                friendly_error = self._friendly_error(e)
+
+                logger.error(
+                    "Media download failed [%s]: %s",
+                    self.job_id,
+                    friendly_error
+                )
 
                 self.progress_hook.status = "error"
-                self.progress_hook.error = str(e)
-                self._error = str(e)
+                self.progress_hook.error = friendly_error
+                self._error = friendly_error
 
         # Run in a separate thread to avoid blocking asyncio.
         await asyncio.to_thread(_run)

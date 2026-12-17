@@ -21,7 +21,9 @@ logger = logging.getLogger("media-engine")
 media_router = APIRouter(prefix="/api/media", tags=["media"])
 
 DOWNLOAD_DIR = Path(os.getenv("DOWNLOAD_DIR", "downloads"))
-STATE_DIR = Path(os.getenv("STATE_DIR", "state"))
+MEDIA_STATE_DIR = Path(
+    os.getenv("MEDIA_STATE_DIR", "/tmp/torrentflow-media")
+)
 TEMP_DIR = Path(os.getenv("TEMP_DIR", "temp"))
 
 class ProbeRequest(BaseModel):
@@ -49,48 +51,97 @@ class MediaManager:
             self.monitor_task = asyncio.create_task(self.monitor_jobs())
 
     def _load_state(self):
-        state_path = STATE_DIR / "state.json"
+        """Load completed media jobs independently of torrents."""
+
+        state_path = MEDIA_STATE_DIR / "media_state.json"
+
         if not state_path.exists():
             return
-            
+
         try:
-            with open(state_path, "r") as f:
+            with state_path.open("r", encoding="utf-8") as f:
                 state = json.load(f)
-                
-            saved_completed = state.get("media_completed_jobs", {})
-            saved_files = state.get("media_completed_files", {})
-            
+
+            saved_completed = state.get(
+                "media_completed_jobs", {}
+            )
+
+            saved_files = state.get(
+                "media_completed_files", {}
+            )
+
             for jid, info_dict in saved_completed.items():
                 try:
-                    self.completed_jobs[jid] = MediaJob(**info_dict)
+                    self.completed_jobs[jid] = MediaJob(
+                        **info_dict
+                    )
                 except Exception as e:
-                    logger.warning(f"Failed to load media job {jid}: {e}")
-                    
+                    logger.warning(
+                        "Failed to load media job %s: %s",
+                        jid, e
+                    )
+
             for jid, files_dict in saved_files.items():
                 self.completed_files[jid] = files_dict
-                
+
+            logger.info(
+                "Loaded %s completed media jobs",
+                len(self.completed_jobs)
+            )
+
         except Exception as e:
-            logger.error(f"Error loading media state: {e}")
+            logger.error(
+                "Error loading media state: %s", e
+            )
+
+
 
     def _save_state(self):
-        state_path = STATE_DIR / "state.json"
-        state = {}
-        if state_path.exists():
-            try:
-                with open(state_path, "r") as f:
-                    state = json.load(f)
-            except Exception:
-                pass
-                
-        state["media_completed_jobs"] = {jid: j.model_dump() for jid, j in self.completed_jobs.items()}
-        state["media_completed_files"] = self.completed_files
-        
-        try:
-            with open(state_path, "w") as f:
-                json.dump(state, f, indent=2, default=str)
-        except Exception as e:
-            logger.error(f"Failed to save media state: {e}")
+        """Save media state without accessing torrent state."""
 
+        state_path = MEDIA_STATE_DIR / "media_state.json"
+        temp_path = MEDIA_STATE_DIR / "media_state.json.tmp"
+
+        try:
+            MEDIA_STATE_DIR.mkdir(
+                parents=True,
+                exist_ok=True,
+                mode=0o700
+            )
+
+            state = {
+                "media_completed_jobs": {
+                    jid: job.model_dump()
+                    for jid, job in self.completed_jobs.items()
+                },
+                "media_completed_files": self.completed_files,
+            }
+
+            with temp_path.open(
+                "w", encoding="utf-8"
+            ) as f:
+                json.dump(
+                    state,
+                    f,
+                    indent=2,
+                    default=str,
+                    ensure_ascii=False
+                )
+
+            temp_path.replace(state_path)
+
+            logger.info(
+                "Media state saved: %s completed jobs",
+                len(self.completed_jobs)
+            )
+
+        except Exception as e:
+            logger.error(
+                "Failed to save media state: %s", e
+            )
+
+            temp_path.unlink(missing_ok=True)
+    
     async def probe(self, url: str) -> ProbeResult:
         cookie_path = CookieManager.get_cookie_path()
         try:
