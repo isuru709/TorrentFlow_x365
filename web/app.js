@@ -5,6 +5,8 @@
 const API_BASE = window.location.origin;
 let ws = null;
 let reconnectTimeout = null;
+let reconnectDelay = 3000;
+const MAX_RECONNECT_DELAY = 30000;
 let pollInterval = null;
 
 // ---------------------------------------------------------
@@ -27,19 +29,33 @@ function setWsStatus(state) {
 }
 
 function connectWebSocket() {
+  clearTimeout(reconnectTimeout);
+  reconnectTimeout = null;
+
+  if (
+    ws &&
+    (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)
+  ) {
+    return;
+  }
+
   const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws`);
 
   ws.onopen = () => {
     console.log("WebSocket connected");
     clearTimeout(reconnectTimeout);
+    reconnectTimeout = null;
+    reconnectDelay = 3000;
     setWsStatus("connected");
     loadTorrents();
+    loadMediaJobs();
     stopPolling();
 
-    // Keep connection alive for Heroku (prevents 55s timeout)
+    // Keep connection alive for Heroku/reverse proxies (prevents 55s timeout)
+    clearInterval(window.wsPingInterval);
     window.wsPingInterval = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send("ping");
       }
     }, 30000);
@@ -62,17 +78,24 @@ function connectWebSocket() {
   };
 
   ws.onclose = () => {
-    console.log("WebSocket disconnected, reconnecting…");
+    console.log(`WebSocket disconnected, reconnecting in ${Math.round(reconnectDelay / 1000)}s…`);
     clearInterval(window.wsPingInterval);
+    ws = null;
     setWsStatus("disconnected");
-    reconnectTimeout = setTimeout(connectWebSocket, 3000);
     startPolling();
+    reconnectTimeout = setTimeout(connectWebSocket, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY);
   };
+}
+
+function pollAll() {
+  loadTorrents();
+  loadMediaJobs();
 }
 
 function startPolling() {
   if (pollInterval) return;
-  pollInterval = setInterval(loadTorrents, 2000);
+  pollInterval = setInterval(pollAll, 2000);
 }
 
 function stopPolling() {
@@ -219,6 +242,21 @@ async function uploadTorrent() {
 // ---------------------------------------------------------
 // Load / Update Torrents
 // ---------------------------------------------------------
+async function loadMediaJobs() {
+  try {
+    const response = await fetch(`${API_BASE}/api/media/jobs?ts=${Date.now()}`, {
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache" },
+    });
+    if (response.status === 404) return;
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const jobs = await response.json();
+    updateMediaList(jobs);
+  } catch (error) {
+    console.error("Error loading media jobs:", error);
+  }
+}
+
 async function loadTorrents() {
   try {
     const response = await fetch(`${API_BASE}/api/torrents?ts=${Date.now()}`, {
@@ -771,10 +809,11 @@ async function deleteTorrent(id, jobType = "torrent") {
       if (!response.ok) throw new Error(response.statusText);
       showNotification("🗑️ Item removed from list", "success");
     }
-    setTimeout(loadTorrents, 500);
+    setTimeout(jobType === "media" ? loadMediaJobs : loadTorrents, 500);
   } catch (error) {
     showNotification(`❌ Error removing item: ${error.message}`, "error");
     loadTorrents();
+    loadMediaJobs();
   }
 }
 
@@ -1020,9 +1059,17 @@ document.addEventListener("DOMContentLoaded", () => {
   setupPasteButton();
 
   loadTorrents();
+  loadMediaJobs();
   startPolling();
   connectWebSocket();
   updateStorageInfo();
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && (!ws || ws.readyState === WebSocket.CLOSED)) {
+      reconnectDelay = 3000;
+      connectWebSocket();
+    }
+  });
 
   setInterval(updateStorageInfo, 30000);
 });
@@ -1101,6 +1148,7 @@ async function startMediaDownload(
       showNotification("Download started", "success");
       document.getElementById("media-probe-result").style.display = "none";
       document.getElementById("media-url-input").value = "";
+      setTimeout(loadMediaJobs, 100);
     } else {
       throw new Error(data.detail || "Failed to start download");
     }

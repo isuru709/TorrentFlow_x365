@@ -2183,16 +2183,19 @@ async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     torrent_manager.websocket_clients.add(websocket)
     logger.info(f"WebSocket client connected. Total: {len(torrent_manager.websocket_clients)}")
-    
+
     try:
         while True:
-            # Keep connection alive and handle ping/pong
-            await websocket.receive_text()
+            # Keep connection alive and handle client pings
+            msg = await websocket.receive_text()
+            if msg == "ping":
+                await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:
         torrent_manager.websocket_clients.discard(websocket)
         logger.info(f"WebSocket client disconnected. Remaining: {len(torrent_manager.websocket_clients)}")
-    except (RuntimeError, ConnectionError) as e:
+    except Exception as e:
         logger.error(f"WebSocket error: {e}")
+    finally:
         torrent_manager.websocket_clients.discard(websocket)
 
 # Mount static files for web interface (must be last)

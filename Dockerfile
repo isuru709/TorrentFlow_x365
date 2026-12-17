@@ -51,5 +51,5 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
 
 # Media dependencies are installed during image build
 CMD python -c "import yt_dlp; print(f'yt-dlp version: {yt_dlp.version.__version__}')"; \
-    uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
+    uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips='*'
 
