@@ -55,7 +55,7 @@ jobs:
           HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
           HEROKU_APP_NAME: ${{ secrets.HEROKU_APP_NAME }}
         run: |
-          curl -X PATCH \
+          curl --fail-with-body -X PATCH \
             https://api.heroku.com/apps/${HEROKU_APP_NAME}/formation \
             -H "Content-Type: application/json" \
             -H "Accept: application/vnd.heroku+json; version=3.docker-releases" \
@@ -65,12 +65,28 @@ jobs:
       - name: Verify deployment
         env:
           HEROKU_APP_NAME: ${{ secrets.HEROKU_APP_NAME }}
+          HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
         run: |
-          echo "Waiting for deployment to stabilize..."
-          sleep 15
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "https://${HEROKU_APP_NAME}.herokuapp.com/health" || true)
-          if [ "$HTTP_STATUS" = "200" ]; then
-            echo "✅ Deployment verified — health check returned 200"
-          else
-            echo "⚠️ Health check returned $HTTP_STATUS — app may still be starting"
-          fi
+          set -euo pipefail
+
+          APP_URL=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer ${HEROKU_API_KEY}" \
+            -H "Accept: application/vnd.heroku+json; version=3" \
+            "https://api.heroku.com/apps/${HEROKU_APP_NAME}" \
+            | jq -er '.web_url')
+
+          echo "Waiting for deployment..."
+
+          for attempt in $(seq 1 6); do
+            if curl --fail --silent --show-error \
+              "${APP_URL%/}/health" \
+              | jq -e '.status == "healthy"'; then
+              echo "Deployment verified successfully"
+              exit 0
+            fi
+
+            sleep 10
+          done
+
+          echo "::error::Deployment health check failed"
+          exit 1

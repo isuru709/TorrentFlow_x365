@@ -67,27 +67,27 @@ class YtDlpSource:
         self._completed_files = []
         self._error = None
 
-        @staticmethod
-        def _base_opts() -> dict:
-            """Common options for media extraction and downloading."""
+    @staticmethod
+    def _base_opts() -> dict:
+        """Common options for media extraction and downloading."""
 
-            return {
-                'quiet': True,
-                'no_warnings': False,
+        return {
+            'quiet': True,
+            'no_warnings': False,
 
-                # Filename handling will be improved separately.
-                'restrictfilenames': True,
+            # Filename handling will be improved separately.
+            'restrictfilenames': True,
 
-                # Download reliability.
-                'concurrent_fragment_downloads': 16,
-                'retries': 10,
-                'fragment_retries': 10,
+            # Download reliability.
+            'concurrent_fragment_downloads': 16,
+            'retries': 10,
+            'fragment_retries': 10,
 
-                # Use the installed JavaScript runtime.
-                'js_runtimes': {
-                    'deno': {}
-                },
-            }
+            # Use the installed JavaScript runtime.
+            'js_runtimes': {
+                'deno': {}
+            },
+        }
 
     @staticmethod
     def probe(url: str, cookie_path: Optional[Path] = None) -> ProbeResult:
