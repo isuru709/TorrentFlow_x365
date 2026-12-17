@@ -67,31 +67,27 @@ class YtDlpSource:
         self._completed_files = []
         self._error = None
 
-    @staticmethod
-    def _base_opts() -> dict:
-        """Common yt-dlp options for all operations (robust defaults)."""
-        opts = {
-            'quiet': True,
-            'no_warnings': True,
-            'restrictfilenames': True,  # Matches old rename_handler logic natively
-            'concurrent_fragment_downloads': 16, # Helps bypass rate limits and speeds up download
-            # Retry on failures
-            'retries': 10,
-            'fragment_retries': 10,
-            # Don't check certificates (some sites have issues in containers)
-            'nocheckcertificate': True,
-            # Geo bypass
-            'geo_bypass': True,
-            # Use iOS/mweb player clients for YouTube to bypass
-            # "Sign in to confirm you're not a bot" on server IPs
-            # (non-YouTube extractors ignore this)
-            'extractor_args': {
-                'youtube': {
-                    'player_client': ['ios,mweb'],
-                }
-            },
-        }
-        return opts
+        @staticmethod
+        def _base_opts() -> dict:
+            """Common options for media extraction and downloading."""
+
+            return {
+                'quiet': True,
+                'no_warnings': False,
+
+                # Filename handling will be improved separately.
+                'restrictfilenames': True,
+
+                # Download reliability.
+                'concurrent_fragment_downloads': 16,
+                'retries': 10,
+                'fragment_retries': 10,
+
+                # Use the installed JavaScript runtime.
+                'js_runtimes': {
+                    'deno': {}
+                },
+            }
 
     @staticmethod
     def probe(url: str, cookie_path: Optional[Path] = None) -> ProbeResult:

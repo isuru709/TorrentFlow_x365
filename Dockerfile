@@ -1,4 +1,8 @@
 FROM python:3.13-slim
+# JavaScript runtime for yt-dlp
+COPY --from=denoland/deno:bin-2.9.6 /deno /usr/local/bin/deno
+
+RUN deno --version
 
 LABEL maintainer="torrent-downloader"
 LABEL description="TorrentFlow x365 — High-Speed Torrent Downloader"
@@ -45,10 +49,7 @@ EXPOSE ${PORT} 6881-6889
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -f http://localhost:${PORT}/health || exit 1
 
-# Auto-upgrade yt-dlp and tools on every startup (before Python imports),
-# then start the application. This ensures dynos always have the latest
-# extractors/fixes after daily restarts — mirrors VB.NET client's yt-dlp -U.
-CMD pip install --upgrade --quiet yt-dlp streamlink gallery-dl curl_cffi 2>/dev/null; \
-    python -c "import yt_dlp; print(f'yt-dlp version: {yt_dlp.version.__version__}')"; \
+# Media dependencies are installed during image build
+CMD python -c "import yt_dlp; print(f'yt-dlp version: {yt_dlp.version.__version__}')"; \
     uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
 
