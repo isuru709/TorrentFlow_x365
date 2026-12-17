@@ -1,0 +1,4 @@
+# Private media authentication cookies
+cookies.txt
+cookies-*.txt
+**/cookies.txt

@@ -1,43 +1,77 @@
 import os
+import logging
+import shutil
 from pathlib import Path
-import time
 from typing import Optional
+from tempfile import TemporaryDirectory
+from contextlib import contextmanager
 
-# Using the same STATE_DIR as main.py
-STATE_DIR = Path(os.getenv("STATE_DIR", "state"))
-COOKIE_FILE = STATE_DIR / "cookies.txt"
+logger = logging.getLogger("media-cookies")
+
 
 class CookieManager:
-    """Manages yt-dlp authentication cookies."""
-    
-    @staticmethod
-    def save_cookies(cookie_data: bytes) -> None:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        COOKIE_FILE.write_bytes(cookie_data)
-        
+    """Manages optional, privately configured media cookies."""
+
     @staticmethod
     def get_cookie_path() -> Optional[Path]:
-        if not COOKIE_FILE.exists():
+        configured_path = os.getenv("MEDIA_COOKIE_FILE", "").strip()
+
+        if not configured_path:
             return None
-        
-        # Check age (e.g. valid for 30 days)
-        age_seconds = time.time() - COOKIE_FILE.stat().st_mtime
-        if age_seconds > 30 * 24 * 60 * 60:
-            return None # Cookies too old
-            
-        return COOKIE_FILE
-        
+
+        path = Path(configured_path)
+
+        if not path.is_file():
+            logger.warning("Configured media cookie file not found")
+            return None
+
+        try:
+            with path.open("r", encoding="utf-8-sig") as file:
+                header = file.readline().strip()
+
+            if header not in (
+                "# Netscape HTTP Cookie File",
+                "# HTTP Cookie File",
+            ):
+                logger.warning("Invalid media cookie file format")
+                return None
+
+            return path
+
+        except (OSError, UnicodeError):
+            logger.warning("Unable to read media cookie file")
+            return None
+
+    @staticmethod
+    @contextmanager
+    def apply_cookie_options(
+        options: dict,
+        cookie_path: Optional[Path]
+    ):
+        if cookie_path is None:
+            yield
+            return
+
+        with TemporaryDirectory(prefix="media-cookies-") as temp_dir:
+            temporary_file = Path(temp_dir) / "cookies.txt"
+
+            shutil.copyfile(cookie_path, temporary_file)
+            temporary_file.chmod(0o600)
+
+            options["cookiefile"] = str(temporary_file)
+
+            try:
+                yield
+            finally:
+                options.pop("cookiefile", None)
+
     @staticmethod
     def get_cookie_status() -> dict:
-        if not COOKIE_FILE.exists():
-            return {"exists": False}
-            
-        stat = COOKIE_FILE.stat()
-        age_seconds = time.time() - stat.st_mtime
+        path = CookieManager.get_cookie_path()
+
         return {
-            "exists": True,
-            "size_bytes": stat.st_size,
-            "age_seconds": int(age_seconds),
-            "age_days": int(age_seconds / (24 * 60 * 60)),
-            "last_modified": stat.st_mtime
+            "configured": bool(
+                os.getenv("MEDIA_COOKIE_FILE", "").strip()
+            ),
+            "exists": path is not None,
         }

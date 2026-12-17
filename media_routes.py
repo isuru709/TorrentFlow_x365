@@ -95,7 +95,7 @@ class MediaManager:
         cookie_path = CookieManager.get_cookie_path()
         try:
             # Run blocking probe in thread
-            # Cookies used for non-YouTube sites; YouTube uses player_client bypass
+            # Use optional, privately configured media cookies.
             result = await asyncio.to_thread(YtDlpSource.probe, url, cookie_path)
             return result
         except Exception as e:

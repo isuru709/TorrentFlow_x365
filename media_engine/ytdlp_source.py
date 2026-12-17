@@ -3,55 +3,48 @@ import logging
 import shutil
 import time
 from pathlib import Path
-from typing import Optional, List, Dict
-from urllib.parse import urlparse
+from typing import Optional, List
+
 import yt_dlp
 
 from .models import MediaJob, ProbeResult, FormatInfo
 from .progress import ProgressHook
+from .cookie_manager import CookieManager
+
 
 logger = logging.getLogger("yt-dlp-source")
 
-# Check if aria2c is available for multi-connection downloads
+
+# Check if aria2c is available for multi-connection downloads.
 ARIA2C_AVAILABLE = shutil.which("aria2c") is not None
+
 if ARIA2C_AVAILABLE:
-    logger.info("aria2c found — will use as external downloader for faster downloads")
+    logger.info(
+        "aria2c found — will use as external downloader "
+        "for faster downloads"
+    )
 
 
 class DownloadCancelled(Exception):
     pass
 
+
 class YtDlpSource:
-    """Wraps yt-dlp's Python API for a single download job or playlist.
-    
-    Cookie strategy:
-    - YouTube: NO cookies (dynos refresh daily, stale cookies cause errors).
-              Uses iOS/mweb player_client to bypass bot detection instead.
-    - Other sites (Instagram, Twitter, etc.): USE cookies if available,
-              these sites require authentication for most content.
-    
-    Uses aria2c as external downloader when available for faster multi-connection downloads.
+    """Wraps yt-dlp for an individual media or playlist download.
+
+    Authentication cookies are optional and isolated per operation.
     """
 
-    # YouTube domains — these get NO cookies + player_client bypass
-    _YOUTUBE_DOMAINS = frozenset({
-        'youtube.com', 'youtu.be', 'm.youtube.com',
-        'music.youtube.com', 'youtube-nocookie.com',
-    })
-
-    @staticmethod
-    def _is_youtube(url: str) -> bool:
-        """Check if URL is a YouTube domain."""
-        try:
-            hostname = urlparse(url).hostname or ""
-            hostname = hostname.lower().removeprefix("www.")
-            return hostname in YtDlpSource._YOUTUBE_DOMAINS
-        except Exception:
-            return False
-
-    def __init__(self, job_id: str, url: str, format_id: str,
-                 save_dir: Path, embed_subs: bool,
-                 cookie_path: Optional[Path] = None, is_playlist: bool = False):
+    def __init__(
+        self,
+        job_id: str,
+        url: str,
+        format_id: str,
+        save_dir: Path,
+        embed_subs: bool,
+        cookie_path: Optional[Path] = None,
+        is_playlist: bool = False
+    ):
         self.job_id = job_id
         self.url = url
         self.format_id = format_id
@@ -59,7 +52,7 @@ class YtDlpSource:
         self.embed_subs = embed_subs
         self.cookie_path = cookie_path
         self.is_playlist = is_playlist
-        
+
         self.progress_hook = ProgressHook()
         self._cancel_flag = False
         self._added_time = time.time()
@@ -90,25 +83,35 @@ class YtDlpSource:
         }
 
     @staticmethod
-    def probe(url: str, cookie_path: Optional[Path] = None) -> ProbeResult:
+    def probe(
+        url: str,
+        cookie_path: Optional[Path] = None
+    ) -> ProbeResult:
+
         ydl_opts = YtDlpSource._base_opts()
+
         ydl_opts.update({
             'skip_download': True,
             'extract_flat': 'in_playlist',
         })
 
-        # Use cookies for non-YouTube sites (Instagram, Twitter, etc. need auth)
-        # YouTube: skip cookies — dynos refresh daily, use player_client bypass instead
-        if cookie_path and not YtDlpSource._is_youtube(url):
-            ydl_opts['cookiefile'] = str(cookie_path)
-            
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        # Each probe receives an isolated temporary cookie file
+        # when authentication is explicitly configured.
+        with CookieManager.apply_cookie_options(
+            ydl_opts, cookie_path
+        ), yt_dlp.YoutubeDL(ydl_opts) as ydl:
+
             info = ydl.extract_info(url, download=False)
-            
+
             is_playlist = 'entries' in info
-            playlist_count = len(info.get('entries', [])) if is_playlist else 0
-            
-            # If it's a playlist, we might just return the playlist info and not the detailed formats of the first video
+
+            playlist_count = (
+                len(info.get('entries', []))
+                if is_playlist
+                else 0
+            )
+
+            # Return playlist information.
             if is_playlist:
                 return ProbeResult(
                     title=info.get('title', 'Playlist'),
@@ -122,32 +125,52 @@ class YtDlpSource:
                     is_playlist=True,
                     playlist_count=playlist_count
                 )
-            
+
             formats = []
+
             for f in info.get('formats', []):
-                # Filter out useless formats
-                if f.get('vcodec') == 'none' and f.get('acodec') == 'none':
+
+                # Filter out formats containing neither
+                # video nor audio.
+                if (
+                    f.get('vcodec') == 'none'
+                    and f.get('acodec') == 'none'
+                ):
                     continue
-                    
-                formats.append(FormatInfo(
-                    format_id=f.get('format_id', ''),
-                    ext=f.get('ext', ''),
-                    resolution=f.get('format_note') or f.get('resolution') or ('audio only' if f.get('vcodec') == 'none' else 'unknown'),
-                    fps=f.get('fps'),
-                    vcodec=f.get('vcodec', 'none'),
-                    acodec=f.get('acodec', 'none'),
-                    filesize=f.get('filesize') or f.get('filesize_approx'),
-                    tbr=f.get('tbr'),
-                    format_note=f.get('format_note', '')
-                ))
-            
-            # Simple heuristic for best format: typically the one with highest tbr or resolution
-            # But usually frontend just shows the list. Let's mark the first one or a specific one as default if needed.
+
+                formats.append(
+                    FormatInfo(
+                        format_id=f.get('format_id', ''),
+                        ext=f.get('ext', ''),
+                        resolution=(
+                            f.get('format_note')
+                            or f.get('resolution')
+                            or (
+                                'audio only'
+                                if f.get('vcodec') == 'none'
+                                else 'unknown'
+                            )
+                        ),
+                        fps=f.get('fps'),
+                        vcodec=f.get('vcodec', 'none'),
+                        acodec=f.get('acodec', 'none'),
+                        filesize=(
+                            f.get('filesize')
+                            or f.get('filesize_approx')
+                        ),
+                        tbr=f.get('tbr'),
+                        format_note=f.get('format_note', '')
+                    )
+                )
+
+            # Keep the existing format-selection behavior.
             if formats:
-                formats[-1].is_default = True # yt-dlp usually puts best formats at the end
-                
-            subs = list(info.get('subtitles', {}).keys())
-            
+                formats[-1].is_default = True
+
+            subs = list(
+                info.get('subtitles', {}).keys()
+            )
+
             return ProbeResult(
                 title=info.get('title', 'Unknown Title'),
                 duration=info.get('duration'),
@@ -162,29 +185,38 @@ class YtDlpSource:
             )
 
     def _progress_callback(self, d):
+
         if self._cancel_flag:
-            raise DownloadCancelled("Job was cancelled by user.")
+            raise DownloadCancelled(
+                "Job was cancelled by user."
+            )
+
         self.progress_hook.hook(d)
 
     async def start(self) -> None:
         """Begin download in a background thread."""
-        self.save_dir.mkdir(parents=True, exist_ok=True)
-        
+
+        self.save_dir.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
         ydl_opts = YtDlpSource._base_opts()
+
         ydl_opts.update({
-            'outtmpl': str(self.save_dir / '%(title)s.%(ext)s'),
-            'progress_hooks': [self._progress_callback],
+            'outtmpl': str(
+                self.save_dir / '%(title)s.%(ext)s'
+            ),
+            'progress_hooks': [
+                self._progress_callback
+            ],
             'quiet': False,
         })
 
-        # Use cookies for non-YouTube sites (Instagram, Twitter, etc. need auth)
-        # YouTube: skip cookies — dynos refresh daily, use player_client bypass instead
-        if self.cookie_path and not self._is_youtube(self.url):
-            ydl_opts['cookiefile'] = str(self.cookie_path)
-
-        # Use aria2c as external downloader if available (faster multi-connection downloads)
+        # Preserve the existing aria2c configuration.
         if ARIA2C_AVAILABLE:
             ydl_opts['external_downloader'] = 'aria2c'
+
             ydl_opts['external_downloader_args'] = {
                 'aria2c': [
                     '--min-split-size=1M',
@@ -193,65 +225,117 @@ class YtDlpSource:
                     '--max-concurrent-downloads=4',
                 ]
             }
-            
+
+        # Preserve the existing quality-selection behavior.
         if self.is_playlist:
-            ydl_opts['format'] = self.format_id or 'bestvideo+bestaudio/best'
-            # max 50 videos
+
+            ydl_opts['format'] = (
+                self.format_id
+                or 'bestvideo+bestaudio/best'
+            )
+
+            # Maximum 50 videos.
             ydl_opts['playlistend'] = 50
+
         else:
-            ydl_opts['format'] = self.format_id or 'bestvideo+bestaudio/best'
-            
+
+            ydl_opts['format'] = (
+                self.format_id
+                or 'bestvideo+bestaudio/best'
+            )
+
+        # Subtitle configuration.
         if self.embed_subs:
             ydl_opts['writesubtitles'] = True
-            ydl_opts['subtitleslangs'] = ['en'] # default to english for now or all
-            
-        # Post-processors for merging/subtitles
+            ydl_opts['subtitleslangs'] = ['en']
+
+        # Configure post-processors.
         postprocessors = []
+
         if self.embed_subs:
             postprocessors.append({
                 'key': 'FFmpegEmbedSubtitle',
             })
-            
-        # Optional: FFmpegVideoConvertor if we want to ensure mp4, but usually bestvideo+bestaudio with merge_output_format is better
+
+        # Preserve existing merging configuration.
         ydl_opts['merge_output_format'] = 'mp4'
-            
+
         if postprocessors:
             ydl_opts['postprocessors'] = postprocessors
 
         def _run():
+
             try:
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    self._metadata = ydl.extract_info(self.url, download=True)
+
+                # Each download uses a separate temporary
+                # cookie file when configured.
+                with CookieManager.apply_cookie_options(
+                    ydl_opts, self.cookie_path
+                ), yt_dlp.YoutubeDL(ydl_opts) as ydl:
+
+                    self._metadata = ydl.extract_info(
+                        self.url,
+                        download=True
+                    )
+
                     self.progress_hook.status = "completed"
+
             except DownloadCancelled:
+
                 self.progress_hook.status = "cancelled"
+
             except Exception as e:
+
                 logger.error(f"yt-dlp error: {e}")
+
                 self.progress_hook.status = "error"
                 self.progress_hook.error = str(e)
                 self._error = str(e)
 
-        # Run in a separate thread so we don't block asyncio
+        # Run in a separate thread to avoid blocking asyncio.
         await asyncio.to_thread(_run)
-        
-        # After completion, scan the save_dir to populate completed_files
+
+        # Populate completed files after downloading.
         if self.progress_hook.status == "completed":
             self._scan_files()
 
     def _scan_files(self):
+
         self._completed_files = []
+
         idx = 0
+
         for p in self.save_dir.rglob('*'):
+
             if p.is_file():
-                # Classify media_type the same way as torrent files in main.py
-                # so the frontend Play button works consistently
+
                 ext = p.suffix.lower()
-                if ext in ('.mp4', '.mkv', '.avi', '.webm', '.mov'):
+
+                if ext in (
+                    '.mp4',
+                    '.mkv',
+                    '.avi',
+                    '.webm',
+                    '.mov'
+                ):
                     media_type = 'video'
-                elif ext in ('.mp3', '.flac', '.wav', '.m4a', '.ogg'):
+
+                elif ext in (
+                    '.mp3',
+                    '.flac',
+                    '.wav',
+                    '.m4a',
+                    '.ogg'
+                ):
                     media_type = 'audio'
-                elif ext in ('.srt', '.vtt', '.ass'):
+
+                elif ext in (
+                    '.srt',
+                    '.vtt',
+                    '.ass'
+                ):
                     media_type = 'subtitle'
+
                 else:
                     media_type = None
 
@@ -262,25 +346,37 @@ class YtDlpSource:
                     "size": p.stat().st_size,
                     "media_type": media_type
                 })
+
                 idx += 1
 
     def cancel(self) -> None:
         self._cancel_flag = True
 
     def get_progress(self) -> MediaJob:
+
         snap = self.progress_hook.get_snapshot()
-        
-        # Calculate overall progress
+
+        # Calculate overall progress.
         prog_percent = 0.0
+
         if snap['total'] > 0:
-            prog_percent = (snap['downloaded'] / snap['total']) * 100.0
+
+            prog_percent = (
+                snap['downloaded'] / snap['total']
+            ) * 100.0
+
         elif snap['status'] == 'completed':
+
             prog_percent = 100.0
-            
+
         name = self.url
+
         if self._metadata:
-            name = self._metadata.get('title', self.url)
-            
+            name = self._metadata.get(
+                'title',
+                self.url
+            )
+
         return MediaJob(
             id=self.job_id,
             name=name,
