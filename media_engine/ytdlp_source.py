@@ -9,21 +9,12 @@ import yt_dlp
 
 from .models import MediaJob, ProbeResult, FormatInfo
 from .progress import ProgressHook
+from .final_media import FinalPaths, OutputError, inspect_file
 from .cookie_manager import CookieManager
 
 
 logger = logging.getLogger("yt-dlp-source")
 DEFAULT_MEDIA_FORMAT = "bestvideo*+bestaudio/best"
-
-# Check if aria2c is available for multi-connection downloads.
-ARIA2C_AVAILABLE = shutil.which("aria2c") is not None
-
-if ARIA2C_AVAILABLE:
-    logger.info(
-        "aria2c found — will use as external downloader "
-        "for faster downloads"
-    )
-
 
 class DownloadCancelled(Exception):
     pass
@@ -99,6 +90,9 @@ class YtDlpSource:
         if "no space left on device" in message:
             return "Insufficient server storage."
 
+        if "postprocess" in message or "unable to merge" in message:
+            return "Media processing or merging failed."
+
         if "timed out" in message:
             return "The media provider connection timed out."
 
@@ -112,13 +106,14 @@ class YtDlpSource:
             'quiet': True,
             'no_warnings': False,
 
-            # Filename handling will be improved separately.
             'restrictfilenames': True,
 
             # Download reliability.
-            'concurrent_fragment_downloads': 16,
-            'retries': 10,
-            'fragment_retries': 10,
+            'concurrent_fragment_downloads': 4,
+            'socket_timeout': 20,
+            'extractor_retries': 2,
+            'retries': 3,
+            'fragment_retries': 3,
 
             # Use the installed JavaScript runtime.
             'js_runtimes': {
@@ -235,158 +230,71 @@ class YtDlpSource:
                 "Job was cancelled by user."
             )
 
-        self.progress_hook.hook(d)
+        # A transport error can still be retried by yt-dlp.
+        if d.get("status") != "error":
+            self.progress_hook.hook(d)
 
     async def start(self) -> None:
-        """Begin download in a background thread."""
-
-        self.save_dir.mkdir(
-            parents=True,
-            exist_ok=True
-        )
-
-        ydl_opts = YtDlpSource._base_opts()
-
-        ydl_opts.update({
-            'outtmpl': str(
-                self.save_dir / '%(title)s.%(ext)s'
-            ),
-            'progress_hooks': [
-                self._progress_callback
-            ],
-            'quiet': False,
-        })
-
-        # Preserve the existing aria2c configuration.
-        if ARIA2C_AVAILABLE:
-            ydl_opts['external_downloader'] = 'aria2c'
-
-            ydl_opts['external_downloader_args'] = {
-                'aria2c': [
-                    '--min-split-size=1M',
-                    '--max-connection-per-server=16',
-                    '--split=16',
-                    '--max-concurrent-downloads=4',
-                ]
-            }
-
-        # Automatically select the best available quality.
-        ydl_opts['format'] = self.format_id
-
-        # Preserve the existing playlist limit.
-        if self.is_playlist:
-            ydl_opts['playlistend'] = 50
-
-        # Subtitle configuration.
-        if self.embed_subs:
-            ydl_opts['writesubtitles'] = True
-            ydl_opts['subtitleslangs'] = ['en']
-
-        # Configure post-processors.
-        postprocessors = []
-
-        if self.embed_subs:
-            postprocessors.append({
-                'key': 'FFmpegEmbedSubtitle',
+        """Publish a job only after closing yt-dlp and verifying each output."""
+        def run():
+            self.save_dir.mkdir(parents=True, exist_ok=True)
+            if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+                raise OutputError("FFmpeg and FFprobe are required on the server.")
+            options = self._base_opts()
+            options.update({
+                "format": self.format_id,
+                "outtmpl": str(self.save_dir / "item-%(autonumber)05d.%(ext)s"),
+                "merge_output_format": "mp4/webm/mkv",
+                "noplaylist": not self.is_playlist,
+                "playlistend": 50 if self.is_playlist else 1,
+                "progress_hooks": [self._progress_callback],
+                "skip_unavailable_fragments": False,
+                "ignoreerrors": False,
+                "continuedl": True,
+                "overwrites": False,
             })
+            if self.embed_subs:
+                options.update(writesubtitles=True, subtitleslangs=["en"],
+                               postprocessors=[{"key": "FFmpegEmbedSubtitle"}])
+            outputs = []
+            with CookieManager.apply_cookie_options(options, self.cookie_path), \
+                    yt_dlp.YoutubeDL(options) as ydl:
+                ydl.add_post_processor(FinalPaths(ydl, outputs), when="after_move")
+                metadata = ydl.extract_info(self.url, download=True)
+            self.progress_hook.status = "processing"
+            if not outputs:
+                raise OutputError("No final media file found.")
+            verified = []
+            seen = set()
+            for path, title in outputs:
+                if self._cancel_flag:
+                    raise DownloadCancelled()
+                if path in seen:
+                    raise OutputError("Duplicate output path.")
+                seen.add(path)
+                verified.append(inspect_file(
+                    self.save_dir, path, title, len(verified),
+                    self.format_id == DEFAULT_MEDIA_FORMAT
+                ))
+            return metadata, verified
 
-        # Preserve existing merging configuration.
-        ydl_opts['merge_output_format'] = 'mp4'
-
-        if postprocessors:
-            ydl_opts['postprocessors'] = postprocessors
-
-        def _run():
-
-            try:
-
-                # Each download uses a separate temporary
-                # cookie file when configured.
-                with CookieManager.apply_cookie_options(
-                    ydl_opts, self.cookie_path
-                ), yt_dlp.YoutubeDL(ydl_opts) as ydl:
-
-                    self._metadata = ydl.extract_info(
-                        self.url,
-                        download=True
-                    )
-
-                    self.progress_hook.status = "completed"
-
-            except DownloadCancelled:
-
+        try:
+            metadata, files = await asyncio.to_thread(run)
+            if self._cancel_flag:
+                raise DownloadCancelled()
+            self._metadata = metadata
+            self._completed_files = files
+            self.progress_hook.status = "completed"
+        except DownloadCancelled:
+            self.progress_hook.status = "cancelled"
+        except Exception as exc:
+            if self._cancel_flag:
                 self.progress_hook.status = "cancelled"
-
-            except Exception as e:
-
-                friendly_error = self._friendly_error(e)
-
-                logger.error(
-                    "Media download failed [%s]: %s",
-                    self.job_id,
-                    friendly_error
-                )
-
-                self.progress_hook.status = "error"
-                self.progress_hook.error = friendly_error
-                self._error = friendly_error
-
-        # Run in a separate thread to avoid blocking asyncio.
-        await asyncio.to_thread(_run)
-
-        # Populate completed files after downloading.
-        if self.progress_hook.status == "completed":
-            self._scan_files()
-
-    def _scan_files(self):
-
-        self._completed_files = []
-
-        idx = 0
-
-        for p in self.save_dir.rglob('*'):
-
-            if p.is_file():
-
-                ext = p.suffix.lower()
-
-                if ext in (
-                    '.mp4',
-                    '.mkv',
-                    '.avi',
-                    '.webm',
-                    '.mov'
-                ):
-                    media_type = 'video'
-
-                elif ext in (
-                    '.mp3',
-                    '.flac',
-                    '.wav',
-                    '.m4a',
-                    '.ogg'
-                ):
-                    media_type = 'audio'
-
-                elif ext in (
-                    '.srt',
-                    '.vtt',
-                    '.ass'
-                ):
-                    media_type = 'subtitle'
-
-                else:
-                    media_type = None
-
-                self._completed_files.append({
-                    "index": idx,
-                    "relative_path": p.name,
-                    "absolute_path": str(p.absolute()),
-                    "size": p.stat().st_size,
-                    "media_type": media_type
-                })
-
-                idx += 1
+                return
+            message = str(exc) if isinstance(exc, OutputError) else self._friendly_error(exc)
+            logger.error("Media job %s: %s", self.job_id, message)
+            self._error = self.progress_hook.error = message
+            self.progress_hook.status = "error"
 
     def cancel(self) -> None:
         self._cancel_flag = True
@@ -408,17 +316,22 @@ class YtDlpSource:
 
             prog_percent = 100.0
 
-        name = self.url
+        if snap["status"] == "completed":
+            prog_percent = 100.0
+        else:
+            prog_percent = min(99.0, prog_percent)
+        name = "Media download"
 
         if self._metadata:
             name = self._metadata.get(
                 'title',
-                self.url
+                name
             )
 
         return MediaJob(
             id=self.job_id,
-            name=name,
+            name=name or "Media download",
+            files_available=bool(self._completed_files),
             state=snap['status'],
             progress=prog_percent,
             download_rate=snap['speed'],

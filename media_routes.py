@@ -13,9 +13,9 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks, Request
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from pydantic import BaseModel
 
+from media_engine.final_media import safe_name
 from media_engine.models import MediaJob, ProbeResult
 from media_engine.ytdlp_source import YtDlpSource
-from media_engine.cookie_manager import CookieManager
 
 logger = logging.getLogger("media-engine")
 media_router = APIRouter(prefix="/api/media", tags=["media"])
@@ -161,28 +161,25 @@ class MediaManager:
             temp_path.unlink(missing_ok=True)
     
     async def probe(self, url: str) -> ProbeResult:
-        cookie_path = CookieManager.get_cookie_path()
+        cookie_path = None  # Public requests always use anonymous extraction.
         try:
             # Run blocking probe in thread
-            # Use optional, privately configured media cookies.
             result = await asyncio.to_thread(YtDlpSource.probe, url, cookie_path)
             return result
         except Exception as e:
-            import traceback
-            error_msg = str(e) or f"{type(e).__name__}: (no message)"
-            logger.error(f"Probe failed for {url}: {error_msg}")
-            logger.error(traceback.format_exc())
-            raise HTTPException(status_code=400, detail=error_msg)
+            message = YtDlpSource._friendly_error(e)
+            logger.warning("Media probe failed: %s", message)
+            raise HTTPException(status_code=400, detail=message) from None
 
     async def start_download(self, req: DownloadRequest) -> str:
         job_id = str(uuid.uuid4())
         save_dir = DOWNLOAD_DIR / job_id
-        cookie_path = CookieManager.get_cookie_path()
+        cookie_path = None  # Public requests always use anonymous extraction.
         
         source = YtDlpSource(
             job_id=job_id,
             url=req.url,
-            format_id=req.format_id,            
+            format_id=req.format_id,
             save_dir=save_dir,
             embed_subs=req.embed_subtitles,
             cookie_path=cookie_path,
@@ -352,7 +349,7 @@ async def download_media(job_id: str, file_index: Optional[int] = None):
                         zipf.write(abs_path, f["relative_path"])
         return FileResponse(
             path=zip_path,
-            filename=f"{name}.zip",
+            filename=f"{safe_name(name)}.zip",
             media_type="application/zip"
         )
     elif len(files) == 1:
