@@ -751,6 +751,14 @@ function showFilePicker(torrentId, files) {
       });
     }
 
+    if (window.currentModalJobType === "media" || file.media_type) {
+      const fromTorrent = window.currentModalJobType !== "media";
+      const copy = document.createElement("button");
+      copy.className = "file-picker-download";
+      copy.textContent = "To tools";
+      copy.onclick = () => window.studio.importMedia(torrentId, file.index, fromTorrent);
+      row.querySelector(".file-picker-btn-group").appendChild(copy);
+    }
     listEl.appendChild(row);
   });
 
@@ -898,6 +906,7 @@ function playMedia(torrentId, mediaFile, allFiles) {
     activePlayer.appendChild(track);
   });
 
+  window.studio.watch(activePlayer,streamUrl);
   activePlayer.src = streamUrl;
   modal.style.display = "flex";
   activePlayer.play().catch((e) => console.log("Auto-play blocked:", e));
@@ -913,10 +922,11 @@ function closeMediaModal(event) {
     const audioPlayer = document.getElementById("audio-player");
 
     modal.style.display = "none";
+    window.studio.release();
     videoPlayer.pause();
-    videoPlayer.src = "";
+    videoPlayer.removeAttribute("src"); videoPlayer.load();
     audioPlayer.pause();
-    audioPlayer.src = "";
+    audioPlayer.removeAttribute("src"); audioPlayer.load();
   }
 }
 
@@ -963,7 +973,7 @@ function formatState(state) {
 function escapeHtml(text) {
   const div = document.createElement("div");
   div.textContent = text;
-  return div.innerHTML;
+  return div.innerHTML.replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
 function showNotification(message, type) {
@@ -992,7 +1002,7 @@ function showNotification(message, type) {
 function setupKeyboardShortcuts() {
   document.addEventListener("keydown", (e) => {
     // Ctrl/Cmd + V anywhere auto-focuses the input
-    if ((e.ctrlKey || e.metaKey) && e.key === "v") {
+    if ((e.ctrlKey || e.metaKey) && e.key === "v" && document.getElementById("view-torrent").style.display !== "none") {
       const input = document.getElementById("magnet-input");
       const active = document.activeElement;
       // Only auto-focus if not already in an input/textarea
@@ -1077,20 +1087,7 @@ document.addEventListener("DOMContentLoaded", () => {
 // Media Engine Functions
 // =========================================================
 
-function switchTab(tab) {
-  document
-    .querySelectorAll(".tab-btn")
-    .forEach((btn) => btn.classList.remove("active"));
-  document.getElementById("tab-" + tab).classList.add("active");
-
-  if (tab === "torrent") {
-    document.getElementById("view-torrent").style.display = "block";
-    document.getElementById("view-media").style.display = "none";
-  } else {
-    document.getElementById("view-torrent").style.display = "none";
-    document.getElementById("view-media").style.display = "block";
-  }
-}
+function switchTab(tab) { window.studio.go(tab); }
 
 async function pasteMediaUrl() {
   try {
@@ -1113,7 +1110,7 @@ async function directMediaDownload() {
 
   try {
     const isPlaylist = document.getElementById("media-playlist-check").checked;
-    await startMediaDownload(url, null, isPlaylist, false);
+    await startMediaDownload(url, document.getElementById("studio-format").value || null, isPlaylist, document.getElementById("studio-embed").checked);
   } finally {
     if (btn) {
       btn.disabled = false;

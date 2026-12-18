@@ -1,3 +1,10 @@
+FROM node:22-alpine AS adaptive
+WORKDIR /vendor
+RUN npm install --ignore-scripts --no-fund --no-audit shaka-player@4 && \
+    mkdir -p /vendor/licenses && \
+    cp node_modules/shaka-player/dist/shaka-player.compiled.js /vendor/shaka.js && \
+    find node_modules/shaka-player -maxdepth 1 -iname 'license*' -exec cp {} /vendor/licenses/ \;
+
 FROM python:3.13-slim
 # JavaScript runtime for yt-dlp
 COPY --from=denoland/deno:bin-2.9.6 /deno /usr/local/bin/deno
@@ -35,6 +42,9 @@ COPY cleanup.py .
 COPY media_routes.py .
 COPY media_engine/ ./media_engine/
 COPY web/ ./web/
+COPY studio/ ./studio/
+COPY --from=adaptive /vendor/shaka.js ./web/shaka.js
+COPY --from=adaptive /vendor/licenses/ ./web/licenses/
 
 # Create necessary directories
 RUN mkdir -p /downloads /torrents /temp /state

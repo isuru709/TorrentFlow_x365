@@ -6,11 +6,10 @@
     <meta name="description" content="TorrentFlow x365 — High-speed torrent downloader with real-time monitoring, magnet link support, and seedbox-level performance.">
     <meta name="theme-color" content="#0a0e1a">
     <title>TorrentFlow x365 — High-Speed Torrent Downloader</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="studio.css?v=25">
 </head>
 <body>
     <div class="app-bg"></div>
@@ -22,7 +21,7 @@
                     <span class="logo-icon">⚡</span>
                     <div>
                         <h1>TorrentFlow <span class="logo-tag">x365</span></h1>
-                        <p class="logo-subtitle">High-Speed Torrent Engine</p>
+                        <p class="logo-subtitle">Download · Stream · Convert</p>
                     </div>
                 </div>
             </div>
@@ -45,11 +44,124 @@
             </div>
         </header>
 
-        <div class="tabs-container">
-            <button class="tab-btn active" id="tab-torrent" onclick="switchTab('torrent')">Torrents</button>
-            <button class="tab-btn" id="tab-media" onclick="switchTab('media')">Media Downloader</button>
-        </div>
-
+<button id="tf-toggle" aria-controls="tf-nav" aria-expanded="false">☰ Menu</button>
+<aside id="tf-nav" class="tf">
+  <b class="tf-brand">↯ &nbsp; TorrentFlow <small>x365</small></b>
+  <nav aria-label="Workspace">
+    <button data-tab="home"><i>◫</i>Dashboard</button>
+    <small>DOWNLOAD</small>
+    <button data-tab="torrent"><i>⇣</i>Torrents</button>
+    <button data-tab="direct"><i>↗</i>Direct links</button>
+    <button data-tab="media"><i>▶</i>Media downloader</button>
+    <small>CREATE</small>
+    <button data-tab="player"><i>▣</i>Stream player</button>
+    <button data-tab="subs"><i>CC</i>Subtitle studio</button>
+    <button data-tab="tools"><i>✂</i>Media tools</button>
+    <small>MANAGE</small>
+    <button data-tab="files"><i>▤</i>File manager</button>
+    <button data-tab="history"><i>↺</i>History</button>
+    <button data-tab="settings"><i>⚙</i>Settings</button>
+  </nav>
+  <form action="/owner/logout" method="post"><button>Sign out everywhere</button></form>
+</aside>
+<main class="tf" id="tf-main">
+<section data-page="home">
+ <small>PERSONAL WORKSPACE</small><h2>Dashboard</h2>
+ <div id="tf-metrics" class="tf-grid"></div>
+ <div class="tf-box">
+  <h3>Start with a link</h3>
+  <div class="tf-row"><input id="tf-smart" placeholder="Magnet, file, media or stream URL" aria-label="Link"><button class="tf-primary" id="tf-route">Choose tool →</button></div>
+  <p>Review the destination before starting. For direct video links you can watch or download.</p>
+  <div id="tf-suggest" class="tf-row"></div>
+ </div>
+ <h3>Recent studio jobs</h3><div id="tf-recent"></div>
+ <h3>Transfer activity · last 2 minutes</h3><canvas id="tf-chart" width="900" height="92"></canvas>
+</section>
+<section data-page="direct" hidden>
+ <small>BACKGROUND TRANSFERS</small><h2>Direct links</h2>
+ <div class="tf-box"><textarea rows="4" id="tf-links" placeholder="One public HTTP or HTTPS file link per line" aria-label="File links"></textarea>
+ <div class="tf-row"><label>Start after (min)<input type="number" id="tf-delay" value="0" min="0" max="10080"></label>
+ <label>Limit (KiB/s, 0 for unlimited)<input type="number" min="0" id="tf-rate" value="0"></label>
+ <label>Priority<select id="tf-priority"><option value="0">Normal</option><option value="5">High</option></select></label>
+ <label><input type="checkbox" id="tf-parallel"> Use two connections if permitted (unlimited rate only)</label><button class="tf-primary" id="tf-queue">Add to queue</button></div>
+ <p id="tf-limits"></p></div>
+ <div class="tf-row"><h3>Transfer queue</h3><button data-go="files">Open files</button></div><div id="tf-transfers"></div>
+</section>
+<section data-page="player subs" hidden id="tf-viewer">
+ <small>PLAYBACK</small><h2 id="tf-player-title">Stream player</h2>
+ <div class="tf-box">
+ <div class="tf-row"><input id="tf-url" placeholder="HTTPS video, HLS, DASH or YouTube URL" aria-label="Play URL"><button class="tf-primary" id="tf-open">Play link</button></div>
+ <div class="tf-row"><label>Open local video or audio<input type="file" id="tf-local" accept="video/*,audio/*"></label>
+ <label>Studio file<select id="tf-video-list"></select></label><button id="tf-play">Play file</button></div>
+ <video controls playsinline preload="metadata" id="tf-video"></video>
+ <div id="tf-embed"></div><p id="tf-play-status" role="status"></p>
+ <div class="tf-row" id="tf-controls">
+ <button id="tf-back">−10s</button><button id="tf-forward">+10s</button>
+ <select id="tf-speed" aria-label="Speed"></select><select id="tf-resolution" aria-label="Quality" hidden></select><select id="tf-audio" aria-label="Audio track" hidden></select>
+ <button id="tf-a">Set A</button><button id="tf-b">Set B</button><button id="tf-clear">Clear loop</button>
+ <button id="tf-pip">PiP</button><button id="tf-wide">Theatre</button><button id="tf-shot">Snapshot</button>
+ </div>
+ <p>Space toggles play. Arrows seek 10 seconds. Double-tap the left or right side to seek. External players use their own controls.</p>
+ <button data-go="subs">Open subtitle studio</button>
+ </div>
+</section>
+<section data-page="subs" hidden>
+ <div class="tf-box"><h3>English captions &amp; timing</h3>
+ <div class="tf-row"><label>Open SRT or VTT<input type="file" accept=".srt,.vtt" id="tf-sub"></label>
+ <select aria-label="Caption file" id="tf-sub-list"></select><button id="tf-load-sub">Load captions</button></div>
+ <div class="tf-row"><button id="tf-minus">−100 ms</button><label>Offset (ms)<input id="tf-offset" type="number" value="0" step="100"></label>
+ <button id="tf-plus">+100 ms</button><label>Time multiplier<input type="number" id="tf-scale" value="1" step="0.000001"></label>
+ <button id="tf-fps">23.976 → 25 fps</button><button id="tf-reset">Reset</button></div>
+ <p>Positive delay moves subtitles later. For drift, select a cue and mark its correct playback time, then repeat near the end.</p>
+ <div class="tf-row"><select id="tf-cue" aria-label="Dialogue cue"></select><button id="tf-mark">Mark first</button><button id="tf-fit">Align second</button></div>
+ <div class="tf-row"><label>Speech analysis<select id="tf-speech-list"></select></label><button id="tf-auto">Estimate offset</button></div>
+ <p>Run Detect speech gaps in Media tools first. The estimate uses silence boundaries and needs a preview.</p>
+ <div class="tf-row"><label>Display<select id="tf-language"><option value="en">Original</option><option value="si">Sinhala</option><option value="both">Both</option></select></label>
+ <button id="tf-translate">Translate to Sinhala</button><button id="tf-savecue">Save edit</button></div>
+ <div class="tf-row"><textarea id="tf-original" rows="3" aria-label="Original dialogue"></textarea><textarea id="tf-si" rows="3" placeholder="Sinhala translation" aria-label="Sinhala dialogue"></textarea></div>
+ <p id="tf-sub-status"></p><div class="tf-row"><button id="tf-srt" class="tf-primary">Save SRT</button><button id="tf-vtt">Save VTT</button><button id="tf-txt">Save text</button><button id="tf-stash">Send VTT to tools</button></div>
+ </div>
+</section>
+<section data-page="tools" hidden>
+ <small>FFMPEG</small><h2>Media tools</h2>
+ <div class="tf-box"><p>Upload an authorized file, or use “To tools” in the Media Downloader file picker.</p>
+ <div class="tf-row"><input type="file" id="tf-upload" multiple aria-label="Upload media"><button id="tf-upload-btn">Upload</button></div>
+ <progress id="tf-upload-meter" max="100" value="0" hidden></progress>
+ <div class="tf-row"><label>Source<select id="tf-first"></select></label><label>Second file for merging<select id="tf-second"></select></label></div>
+ <div class="tf-row"><label>Task<select id="tf-op">
+ <option value="inspect">Inspect codecs and streams</option><option value="mp4">Convert to MP4</option><option value="remux">Remux to MP4</option><option value="compress">Compress video</option>
+ <option value="trim">Trim at keyframes</option><option value="join">Merge video + audio</option><option value="embed">Embed subtitle track in MKV</option>
+ <option value="mute">Remove audio</option><option value="thumb">Save frame as JPG</option><option value="gif">Create GIF (up to 15s)</option>
+ <option value="mp3">MP3 audio</option><option value="aac">AAC in M4A</option><option value="flac">FLAC audio</option><option value="wav">WAV audio</option><option value="opus">Opus audio</option>
+ <option value="speech">Detect speech gaps for sync</option>
+ <option value="srt">Extract or convert to SRT</option><option value="vtt">Extract or convert to VTT</option><option value="ass">Extract or convert to ASS</option><option value="txt">Extract caption text</option>
+ </select></label><label>Start (s)<input id="tf-start" type="number" value="0" min="0"></label>
+ <label>Length (s)<input id="tf-seconds" type="number" value="30" min="1"></label><button id="tf-run" class="tf-primary">Run tool</button></div>
+ <p>Start applies to clips, GIFs and frames. Length applies to clips and GIFs. All outputs are separate files.</p></div>
+ <div id="tf-tool-jobs"></div>
+</section>
+<section data-page="files" hidden>
+ <small>LIBRARY</small><h2>File manager</h2>
+ <div class="tf-box"><div class="tf-row">
+ <input id="tf-filter" placeholder="Find a file" aria-label="Search files">
+ <select id="tf-sort" aria-label="Order"><option value="new">Newest</option><option value="name">Name</option><option value="size">Largest</option></select>
+ <button id="tf-grid">Grid / list</button><button id="tf-zip">ZIP selected</button><button id="tf-delete">Remove selected</button></div>
+ <p>Selection applies to studio files only. Torrent and media sources below are read-only.</p></div>
+ <div id="tf-files"></div>
+ <h3>Original downloads</h3><button id="tf-sources">Refresh sources</button><div id="tf-originals"></div>
+ <h3>Private archive</h3><button id="tf-cloud">List archived files</button><div id="tf-objects"></div>
+</section>
+<section data-page="history" hidden><small>ACTIVITY</small><h2>History</h2><p>Studio history lasts for this server session. Source history follows the original download managers.</p>
+ <div id="tf-history"></div><div id="tf-past"></div></section>
+<section data-page="settings" hidden><small>OWNER</small><h2>Settings</h2>
+ <div class="tf-box"><h3>Playback &amp; notifications</h3><div class="tf-row"><label><input id="tf-resume" type="checkbox"> Remember playback position on this device</label>
+ <button id="tf-forget">Clear positions</button><button id="tf-notify">Enable notifications</button></div></div>
+ <div class="tf-box"><h3>Access &amp; storage</h3><p id="tf-config"></p>
+ <button id="tf-revoke">Revoke all shared links</button>
+ <p>Owner sessions expire after 12 hours. Sign out everywhere to close all browser sessions. Limits and integrations are configured on the server.</p></div>
+</section>
+<dialog id="tf-dialog"><button id="tf-dismiss">Close</button><article id="tf-content"></article></dialog>
+</main>
         <div id="view-torrent">
             <section class="add-torrent" id="add-section">
             <div class="section-header">
@@ -115,6 +227,15 @@
                         <input type="checkbox" id="media-playlist-check"> Download full playlist (up to 50 items)
                     </label>
                 </div>
+                <div class="tf">
+                  <div class="tf-row"><button id="tf-probe">Check formats</button><select aria-label="Media quality" id="studio-format">
+                    <option value="">Best video + audio</option><option value="bestvideo[height<=1080]+bestaudio/best[height<=1080]">Up to 1080p</option>
+                    <option value="bestvideo[height<=720]+bestaudio/best[height<=720]">Up to 720p</option>
+                    <option value="bestaudio/best">Best audio if available</option></select>
+                    <label><input type="checkbox" id="studio-embed"> Embed English subtitles</label></div>
+                  <div class="tf-row"><input id="tf-lang" value="en" placeholder="en or si" aria-label="Language code"><label><input type="checkbox" id="tf-generated"> Auto captions</label><button id="tf-captions">Save captions to Files</button></div>
+                  <p id="tf-info"></p>
+                </div>
                 <div id="media-probe-result" style="display:none; margin-top:15px; background:rgba(0,0,0,0.2); padding:15px; border-radius:8px;">
                     <!-- Populated by JS -->
                 </div>
@@ -141,6 +262,7 @@
                 <h3 id="media-title" style="margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 20px;">Playing Media</h3>
                 <button class="modal-close" onclick="closeMediaModal(event)" style="background: none; border: none; color: white; font-size: 24px; cursor: pointer;">&times;</button>
             </div>
+            <p id="playback-note" role="status"></p>
             <div class="media-container" style="background: #000; border-radius: 8px; overflow: hidden;">
                 <video id="media-player" controls crossorigin="anonymous" playsinline style="width:100%; max-height:75vh; display:block;">
                 </video>
@@ -150,6 +272,8 @@
         </div>
     </div>
 
-    <script src="app.js?v=12"></script>
+    <script src="app.js?v=25"></script>
+    <script src="subtitles.js?v=25"></script>
+    <script src="studio.js?v=25"></script>
 </body>
 </html>

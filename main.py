@@ -2123,10 +2123,13 @@ async def _stream_file_helper(request: Request, id: str, file_index: int, api_ke
         headers=headers
     )
 
-@app.get("/api/torrents/{id}/stream/{file_index}")
+@app.api_route("/api/torrents/{id}/stream/{file_index}", methods=["GET", "HEAD"])
 async def stream_file(request: Request, id: str, file_index: int, api_key: str = ""):
     """Stream media file directly with Range support"""
-    return await _stream_file_helper(request, id, file_index, api_key, as_attachment=False)
+    from studio.playback import play
+    if (REQUIRE_AUTH or API_KEY) and api_key != API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid API Key")
+    return await play(request, torrent_manager, id, file_index, DOWNLOAD_DIR)
 
 @app.get("/api/torrents/{id}/download/{file_index}")
 async def download_file(request: Request, id: str, file_index: int, api_key: str = ""):
@@ -2197,6 +2200,9 @@ async def websocket_endpoint(websocket: WebSocket):
         logger.error(f"WebSocket error: {e}")
     finally:
         torrent_manager.websocket_clients.discard(websocket)
+
+from studio import install as install_studio
+install_studio(app, media_manager, torrent_manager, DOWNLOAD_DIR)
 
 # Mount static files for web interface (must be last)
 try:

@@ -1,0 +1,239 @@
+"""Mount before TorrentFlow's catch-all static route."""
+import asyncio, hashlib, hmac, json, os, re, secrets, shutil, time, io, mimetypes, resource
+from pathlib import Path
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, RedirectResponse
+from pydantic import BaseModel,Field
+from . import transfers as t,tools,access
+from .playback import MIME
+from .transfers import Job, Problem
+
+router=APIRouter(prefix="/studio")
+
+class Link(BaseModel):
+    url:str=Field(max_length=4096)
+    delay:int=Field(default=0,ge=0,le=604800)
+    priority:int=Field(default=0,ge=0,le=5)
+    parallel:bool=False
+    rate:int=Field(default=0,ge=0,le=102400)
+
+class Task(BaseModel):
+    keys:list[str]=Field(min_length=1,max_length=50)
+    op:str
+    start:float=Field(default=0,ge=0,le=86400)
+    seconds:float=Field(default=30,ge=.1,le=86400)
+
+@router.get("/status")
+def status():
+    with t.lock:
+        return dict(jobs=[j.view() for j in reversed(list(t.jobs.values()))],limit=t.LIMIT,used=t.usage(),max=t.MAX,
+            ttl=t.TTL,reserve=t.RESERVE,uptime=time.time()-t.started,load=round(os.getloadavg()[0],2),
+            memory=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
+            cloud=all(os.getenv(x) for x in ("TF_BUCKET","TF_S3_KEY","TF_S3_SECRET")),
+            translate=bool(os.getenv("TF_TRANSLATE_KEY")),otp=bool(access.otp),sessions=len(access.sessions))
+
+@router.post("/direct")
+def direct(data:Link):
+    url=data.url.strip()
+    u=t.validate(url)
+    j=Job(u.hostname,"Direct",t.direct,data.delay,data.priority)
+    j.url=url
+    j.parallel=data.parallel
+    j.rate=data.rate*1024
+    return t.add(j)
+
+@router.post("/action/{key}/{verb}")
+def action(key:str,verb:str):
+    if key not in t.jobs: raise Problem("Unknown job.")
+    return t.action(t.jobs[key],verb)
+
+@router.post("/upload")
+async def upload(request:Request):
+    # Raw streaming upload. Never accept a user-supplied filesystem path.
+    from urllib.parse import unquote
+    name=t.clean(unquote(request.headers.get("x-file-name","upload")))
+    if Path(name).suffix.lower() not in t.MEDIA: raise Problem("Unsupported extension.")
+    j=Job(name,"Upload")
+    j.state="uploading"
+    t.add(j)
+    try:
+        with j.part.open("wb") as out:
+            async for data in request.stream():
+                j.size+=len(data)
+                if j.size>t.MAX: raise Problem("Upload too large.")
+                t.capacity(len(data))
+                await asyncio.to_thread(out.write,data)
+        await asyncio.to_thread(j.finish)
+        return j.view()
+    finally:
+        if j.state!="ready":
+            j.part.unlink(missing_ok=True)
+            t.jobs.pop(j.id,None)
+
+@router.post("/tool")
+def tool(data:Task):
+    first=t.asset(data.keys[0])
+    if data.op=="archive":
+        return t.add(Job(first.name,"Archive",lambda j:tools.archive(j,first.id)))
+    if data.op not in tools.types: raise Problem("Unknown tool.")
+    name=t.clean(Path(first.name).stem[:32])[:32]+"-"+data.op+"."+tools.types[data.op]
+    return t.add(Job(name,"Tool",lambda j:tools.tool(j,data.keys,data.op,data.start,data.seconds)))
+
+@router.post("/translate")
+def translation(lines:list[str]):
+    return tools.translate(lines)
+
+@router.get("/cloud")
+def stored():
+    try:
+        response=tools.cloud().list_objects_v2(Bucket=os.environ["TF_BUCKET"],Prefix="torrentflow/",MaxKeys=500)
+        return [{"name":x["Key"].split("/")[-1],"size":x["Size"],"key":x["Key"]} for x in response.get("Contents",[])]
+    except Exception: raise Problem("Check your private S3 bucket configuration.") from None
+
+@router.get("/cloud/file")
+def cloud_file(key:str):
+    if not re.fullmatch(r"torrentflow/[0-9a-f]{24}/[^/]+",key): raise Problem("Unknown object.")
+    try:
+        link=tools.cloud().generate_presigned_url("get_object",Params={"Bucket":os.environ["TF_BUCKET"],"Key":key,
+            "ResponseContentDisposition":"attachment"},ExpiresIn=300)
+        return RedirectResponse(link)
+    except Exception: raise Problem("Cloud access unavailable.") from None
+
+@router.get("/file/{key}")
+def fetch(key:str,inline:bool=False):
+    j=t.asset(key)
+    mime=MIME.get(Path(j.name).suffix.lower()[1:]) if inline else None
+    if inline and j.name.endswith((".jpg",".png",".gif")): mime=mimetypes.guess_type(j.name)[0]
+    return FileResponse(j.file,media_type=mime or "application/octet-stream",filename=j.name,
+                        content_disposition_type="inline" if mime else "attachment",
+                        headers={"Content-Security-Policy":"default-src 'none'; sandbox"})
+
+class Share(BaseModel):
+    key:str
+    minutes:int=Field(ge=1,le=1440)
+    once:bool=True
+    password:str=Field(default="",max_length=128)
+
+@router.post("/share")
+def share(data:Share):
+    item=t.asset(data.key)
+    token=secrets.token_urlsafe(32)
+    with t.lock:
+        if len(t.shares)>=100: raise Problem("Revoke existing links first.")
+        t.shares[token]=(item.id,min(item.expires,time.time()+60*data.minutes),data.once,
+                         hashlib.sha256(data.password.encode()).digest(),0)
+    return {"token":token}
+
+@router.post("/revoke")
+def revoke():
+    t.shares.clear()
+    return {"ok":True}
+
+@router.post("/qr")
+def qr(text:list[str]):
+    import segno
+    if len(text)!=1 or len(text[0])>500: raise Problem("Invalid link.")
+    out=io.BytesIO()
+    segno.make(text[0]).save(out,kind="png",scale=5)
+    return Response(out.getvalue(),media_type="image/png")
+
+@router.post("/redeem")
+async def redeem(request:Request):
+    from urllib.parse import parse_qs
+    n=request.headers.get("content-length","")
+    if not n.isdigit() or int(n)>2048: raise HTTPException(413)
+    data=parse_qs((await request.body()).decode(errors="replace"))
+    token=data.get("token",[""])[0]
+    password=data.get("password",[""])[0]
+    with t.lock:
+        info=t.shares.get(token)
+        if not info or info[1]<=time.time(): raise HTTPException(410,"Expired link.")
+        if not hmac.compare_digest(info[3],hashlib.sha256(password.encode()).digest()):
+            if info[4]>=4: t.shares.pop(token,None)
+            else: t.shares[token]=(*info[:4],info[4]+1)
+            raise HTTPException(403,"Wrong password.")
+        if info[2]: t.shares.pop(token,None)
+        return fetch(info[0],False)
+
+def install(app,media,torrents=None,torrent_root=None):
+    app.add_middleware(access.Owner)
+    app.include_router(router)
+
+    @app.exception_handler(Problem)
+    async def problem(request,exc):
+        return JSONResponse({"detail":str(exc)},status_code=400)
+
+    @app.get("/s")
+    def receive():
+        return HTMLResponse("""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <body style="background:#101929;color:white;font:18px system-ui;padding:10%"><h1>TorrentFlow</h1>
+        <form method="post" action="/studio/redeem"><input type="hidden" id="token" name="token">
+        <label>Link password if required <input type="password" name="password"></label>
+        <button>Download shared file</button></form>
+        <script>document.getElementById('token').value=location.hash.slice(1)</script></body>""",
+        headers={"Referrer-Policy":"no-referrer","Cache-Control":"no-store"})
+
+    @app.post("/studio/copy-completed/{key}/{index}")
+    def copy_completed(key:str,index:int):
+        if not torrents or key not in torrents.completed_files or key in torrents.torrents:
+            raise Problem("Wait for the torrent to finish before copying a video.")
+        f=next((x for x in torrents.completed_files[key].get("files",[]) if x["index"]==index),None)
+        if not f or f.get("media_type") not in ("video","audio","subtitle"):
+            raise Problem("Select a completed video, audio file or subtitle.")
+        path=Path(f["absolute_path"])
+        src=path.resolve()
+        if (not src.is_relative_to(Path(torrent_root).resolve()) or path.is_symlink()
+                or not src.is_file() or src.stat().st_size!=f["size"] or f["size"]>t.MAX):
+            raise Problem("Check the completed file and studio size limit.")
+        def copy(j):
+            t.capacity(f["size"])
+            with src.open("rb") as original, j.part.open("wb") as output:
+                while block:=original.read(262144):
+                    j.check()
+                    output.write(block)
+                    j.size+=len(block)
+            if j.size!=f["size"]: raise Problem("File changed during the copy.")
+        return t.add(Job(src.name,"Import",copy))
+
+    @app.post("/studio/import/{key}/{index}")
+    def copy_media(key:str,index:int):
+        if not media or key not in media.completed_files: raise Problem("Media unavailable.")
+        entry=media.completed_files[key]
+        f=next((x for x in entry["files"] if x["index"]==index),None)
+        if not f: raise Problem("File unavailable.")
+        src=Path(f["absolute_path"]).resolve()
+        from media_routes import DOWNLOAD_DIR
+        if src.parent!=(DOWNLOAD_DIR/key).resolve() or not src.is_file() or src.stat().st_size>t.MAX:
+            raise Problem("Cannot import this file. Check availability and size.")
+        def copy(j):
+            t.capacity(src.stat().st_size)
+            shutil.copyfile(src,j.part)
+        return t.add(Job(f["relative_path"],"Import",copy))
+
+class Captions(BaseModel):
+    url:str=Field(max_length=4096)
+    lang:str=Field(pattern=r"^[A-Za-z0-9_-]{1,24}$")
+    auto:bool=False
+
+def caption_job(job,data):
+    from yt_dlp import YoutubeDL
+    from media_engine.ytdlp_source import YtDlpSource
+    import tempfile
+    t.validate(data.url)
+    t.capacity(8388608)
+    with tempfile.TemporaryDirectory(dir=t.ROOT) as tmp:
+        options=YtDlpSource._base_opts()
+        options.update(skip_download=True,noplaylist=True,playlistend=1,quiet=True,
+            writesubtitles=not data.auto,writeautomaticsub=data.auto,
+            subtitleslangs=[data.lang],subtitlesformat="vtt/srt/best",
+            outtmpl=tmp+"/caption.%(ext)s",max_filesize=8388608,
+            postprocessors=[{"key":"FFmpegSubtitlesConvertor","format":"vtt"}])
+        with YoutubeDL(options) as ydl:
+            ydl.extract_info(data.url,download=True)
+        match=next(Path(tmp).glob("caption.*.vtt"),None)
+        if not match or match.stat().st_size>8388608: raise Problem("No matching captions. Check language and automatic captions.")
+        shutil.copyfile(match,job.part)
+
+@router.post("/captions")
+def captions(data:Captions):
+    return t.add(Job("captions-"+data.lang+".vtt","Captions",lambda j:caption_job(j,data)))
