@@ -1101,6 +1101,59 @@ async function pasteMediaUrl() {
   }
 }
 
+// Keep only video IDs from requests started in this page.
+const localMediaVideos = new Map();
+
+function rememberLocalVideo(jobId, input, playlist) {
+  if (!jobId || playlist) return;
+  try {
+    const u = new URL(input);
+    if (u.protocol !== "https:" || u.username || u.password || u.port) return;
+    let video;
+    if (u.hostname === "youtu.be") {
+      video = u.pathname.slice(1);
+    } else if (["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(u.hostname)) {
+      video = u.pathname === "/watch"
+        ? u.searchParams.get("v")
+        : u.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)\/?$/)?.[1];
+    }
+    if (!video || !/^[a-zA-Z0-9_-]{11}$/.test(video)) return;
+    if (localMediaVideos.size >= 200) localMediaVideos.delete(localMediaVideos.keys().next().value);
+    localMediaVideos.set(jobId, video);
+  } catch {
+    // Other sources continue using the server.
+  }
+}
+
+function renderLocalMediaFallback(card, job) {
+  const video = localMediaVideos.get(job.id);
+  const previous = card.querySelector(".tf-local-fallback");
+  if (!video || job.is_playlist || job.state !== "error" ||
+      !/authentication|sign in|anonymous downloading|not a bot/i.test(job.error_message || "")) {
+    previous?.remove();
+    return;
+  }
+  if (previous) return;
+  const panel = document.createElement("div");
+  panel.className = "tf-local-fallback";
+  panel.style.cssText = "margin-top:12px;padding:12px;border:1px solid currentColor;border-radius:10px;line-height:1.6;flex-basis:100%";
+  panel.textContent = "YouTube requested sign-in on the server. Start TorrentFlow Companion on this computer to retry anonymously at best quality without subtitles. ";
+  for (const [label, href] of [
+    ["Open local companion", "http://127.0.0.1:48765/#v=" + video],
+    ["View on YouTube", "https://www.youtube.com/watch?v=" + video],
+  ]) {
+    const link = document.createElement("a");
+    link.href = href;
+    link.textContent = label;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.referrerPolicy = "no-referrer";
+    link.style.cssText = "display:inline-block;margin-right:15px;color:inherit;font-weight:700;text-decoration:underline";
+    panel.appendChild(link);
+  }
+  card.appendChild(panel);
+}
+
 async function directMediaDownload() {
   const url = document.getElementById("media-url-input").value.trim();
   if (!url) return showNotification("Please enter a URL", "error");
@@ -1145,6 +1198,7 @@ async function startMediaDownload(
     });
     const data = await res.json();
     if (res.ok) {
+      rememberLocalVideo(data.job_id, url, overridePlaylist || is_playlist);
       showNotification("Download started", "success");
       document.getElementById("media-probe-result").style.display = "none";
       document.getElementById("media-url-input").value = "";
@@ -1177,15 +1231,18 @@ function updateMediaList(jobs) {
 
   jobs.forEach((job) => {
     const id = job.id || "";
-    if (existingJobs[id]) {
+    let card = existingJobs[id];
+    if (card) {
       updateTorrentElement(existingJobs[id], job);
       delete existingJobs[id];
     } else {
       const html = createTorrentHTML(job);
       const tempDiv = document.createElement("div");
       tempDiv.innerHTML = html;
-      container.appendChild(tempDiv.firstElementChild);
+      card = tempDiv.firstElementChild;
+      container.appendChild(card);
     }
+    renderLocalMediaFallback(card, job);
   });
 
   Object.values(existingJobs).forEach((element) => {
