@@ -554,7 +554,7 @@ function setupTorrentEventListeners() {
     else if (target.classList.contains("btn-download"))
       downloadTorrent(torrentId, jobType);
     else if (target.classList.contains("btn-delete"))
-      deleteTorrent(torrentId, jobType);
+      deleteTorrent(torrentId, jobType, item?.dataset.state);
     else if (target.classList.contains("btn-copy-magnet")) {
       const name = target.dataset.name || torrentId;
       const magnetUri = `magnet:?xt=urn:btih:${torrentId}&dn=${encodeURIComponent(name)}`;
@@ -811,8 +811,26 @@ function showFilePicker(torrentId, files) {
   document.body.appendChild(backdrop);
 }
 
-async function deleteTorrent(id, jobType = "torrent") {
+async function deleteTorrent(id, jobType = "torrent", state = "") {
   if (!id) return;
+  if (jobType === "media") {
+    const dismiss = ["error","cancelled"].includes(state);
+    if (!confirm(dismiss ? "Dismiss this failed or cancelled entry for everyone? No files will be deleted." :
+        "Remove this media job and its files from the server? This cannot be undone.")) return;
+    try {
+      const endpoint = dismiss ? "/studio/dismiss/" + encodeURIComponent(id) :
+        "/api/media/" + encodeURIComponent(id) + "?delete_files=true";
+      const response = await publicFetch(endpoint, {method: dismiss ? "POST" : "DELETE"});
+      if (!response.ok) {
+        const info = await response.json().catch(()=>({}));
+        throw Error(response.status===403 ? "Use the same browser and domain that started this download." :
+          info.detail || "Unable to remove this item.");
+      }
+      showNotification(dismiss ? "Entry dismissed" : "Media removed","success");
+    } catch (e) { showNotification(e.message,"error"); }
+    await loadMediaJobs();
+    return;
+  }
 
   const route = jobType === "media" ? "media" : "torrents";
 
@@ -1142,6 +1160,7 @@ async function directMediaDownload() {
   }
 }
 
+const recentMediaLinks = new Map();
 async function startMediaDownload(
   url,
   format_id,
@@ -1165,6 +1184,10 @@ async function startMediaDownload(
     });
     const data = await res.json();
     if (res.ok) {
+      if (data.job_id && /^https:\/\//i.test(url)) {
+        recentMediaLinks.set(data.job_id,url);
+        if (recentMediaLinks.size>40) recentMediaLinks.delete(recentMediaLinks.keys().next().value);
+      }
       showNotification("Download started", "success");
       document.getElementById("media-probe-result").style.display = "none";
       if (document.getElementById("media-url-input").value.trim() === url) window.studio.setMedia("");
@@ -1218,10 +1241,16 @@ function updateMediaList(jobs) {
         card.appendChild(notice);
       }
       const message = String(job.error_message || "").trim();
-      const reason = /authentication|sign in|not a bot/i.test(message)
-        ? "The provider requires sign-in for this video. TorrentFlow could not download it."
-        : message.slice(0, 240) || "Download failed. Check the link and try again.";
+      const reason = message.slice(0, 240) || "Download failed. Check the link and try again.";
       if (notice.textContent !== reason) notice.textContent = reason;
+      const url = recentMediaLinks.get(id);
+      if (url && !card.querySelector(".media-original")) {
+        const original = document.createElement("a");
+        original.className = "media-original btn";
+        original.href=url; original.rel="noopener noreferrer"; original.target="_blank";
+        original.textContent="Open original ↗";
+        card.appendChild(original);
+      }
     } else {
       notice?.remove();
     }

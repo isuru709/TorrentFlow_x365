@@ -1,6 +1,7 @@
 """Mount before TorrentFlow's catch-all static route."""
 import asyncio, hashlib, hmac, json, os, re, secrets, shutil, time, io, mimetypes, resource
 from pathlib import Path
+from typing import Optional
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, RedirectResponse
 from pydantic import BaseModel,Field
@@ -165,7 +166,52 @@ async def redeem(request:Request):
         if info[2]: t.shares.pop(token,None)
         return fetch(info[0],False)
 
+class CleanupRequest(BaseModel):
+    include_ready: bool = False
+    keys: Optional[list[str]] = None
+
+
 def install(app,media,torrents=None,torrent_root=None):
+    from .storage import cleanup
+
+    @app.post("/studio/cleanup")
+    async def clean_files(request:Request, data:CleanupRequest):
+        return cleanup(media, access.browser(request.headers), data.include_ready,
+                       None if data.keys is None else set(data.keys))
+
+    @app.post("/studio/dismiss/{key}")
+    async def dismiss_error(key:str, request:Request):
+        # A failed row with no published output can be dismissed on either domain.
+        job = media.completed_jobs.get(key) if media else None
+        if not job or job.state not in ("error","cancelled") or key in media.jobs or key in media.completed_files:
+            raise Problem("Only failed or cancelled media without a result can be dismissed.")
+        from .storage import media_paths
+        paths = media_paths(job)
+        if paths is None or paths[1]:
+            raise Problem("Partial files remain. Use Settings → Clean server on the original browser and domain.")
+        if paths[0].exists():
+            try:
+                paths[0].rmdir()
+            except OSError:
+                raise Problem("The media folder is still in use.")
+        media.completed_jobs.pop(key,None)
+        access.created.pop(key,None)
+        media._save_state()
+        return {"success":True}
+
+    @app.post("/studio/tiktok-player")
+    def tiktok_player(data:Link):
+        from media_engine.tiktok_links import prepare, canonical, SHORT
+        if not canonical(data.url) and not SHORT.fullmatch(data.url.split("?")[0].split("#")[0]):
+            raise Problem("Use a TikTok video or share link.")
+        try:
+            url, _ = prepare(data.url)
+        except ValueError:
+            url = ""
+        if not canonical(url):
+            raise Problem("Open TikTok and copy the full @user/video link.")
+        return {"id":url.rsplit("/",1)[-1]}
+
     catalog = app.state.catalog = Catalog(media, torrents, torrent_root)
 
     @app.get("/studio/sources")

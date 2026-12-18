@@ -9,6 +9,9 @@ class Element{
   replaceChildren(...x){this.children=x}
   setAttribute(k,v){this[k]=v}
   pause(){}
+  play(){return Promise.resolve()}
+  load(){}
+  removeAttribute(k){delete this[k]}
   getContext(){return {clearRect(){},fillRect(){}}}
 }
 for(const [,tag,attrs] of html.matchAll(/<([a-z0-9]+)(\s[^>]*?)?>/gi)){
@@ -23,7 +26,7 @@ const calls=[],document={body:new Element("body"),getElementById:id=>{if(!nodes[
 querySelectorAll:s=>s==="[data-page]"?pages:buttons,addEventListener(){},createElement:tag=>new Element(tag)};
 const media={matches:false,addEventListener(key,fn){this.changed=fn}};
 const fixture=[{id:"torrent:test:1",name:"movie.mkv",kind:"torrent"},{id:"media:test:2",name:"clip.mp3",kind:"media"},{id:"torrent:test:3",name:"sub.srt",kind:"torrent"}];
-const context=vm.createContext({document,window:{scrollTo(){},matchMedia:()=>media},console,tfStorage:{},URL,
+const context=vm.createContext({document,AbortController,crypto:{},window:{scrollTo(){},matchMedia:()=>media},console,tfStorage:{},URL,
 Option:class{constructor(label,value){this.label=label;this.value=value}},formatBytes:x=>x,formatETA:x=>x,showNotification:message=>assert.fail(message),setTimeout(){},
 fetch:async path=>{calls.push(path);return {ok:true,json:async()=>path==="/studio/sources"?fixture:path==="/health"?{}:path==="/studio/status"?{jobs:[],limit:50}:[]}}});
 for(const f of ["subtitles","studio"])vm.runInContext(fs.readFileSync("web/"+f+".js","utf8"),context);
@@ -33,6 +36,20 @@ assert.equal(sub.align(cues,[3,12,22],1),2000);
 assert.match(sub.build(cues,1,2,"en","vtt"),/00:00:03.000/);
 assert.equal(sub.parse(sub.build(cues,1,0,"en","srt"))[1].text,"සිංහල 🎬");
 (async()=>{
+  for(const [url,src] of [
+    ["https://www.youtube.com/watch?v=3xna16AdTJo","https://www.youtube-nocookie.com/embed/3xna16AdTJo"],
+    ["https://youtu.be/3xna16AdTJo/","https://www.youtube-nocookie.com/embed/3xna16AdTJo"],
+    ["https://www.tiktok.com/@sample/video/7718178182062558503","https://www.tiktok.com/player/v1/7718178182062558503"]
+  ]){
+    nodes["tf-url"].value=url;
+    await nodes["tf-open"].handlers.click({});
+    assert.equal(nodes["tf-embed"].children[0].src,src);
+    assert.equal(nodes["tf-provider-link"].href,url);
+  }
+  nodes["tf-url"].value="https://example.org/sample.mp4";
+  await nodes["tf-open"].handlers.click({});
+  assert.equal(nodes["tf-video"].src,nodes["tf-url"].value);
+  assert.equal(nodes["tf-video"].hidden,false);
   const toggle=nodes["tf-toggle"];
   assert.equal(toggle["aria-expanded"],"true");
   await toggle.handlers.click({});

@@ -44,6 +44,10 @@ class Repairs(TestCase):
             ]),download=False)
             self.assertEqual(result["format_id"],"progressive")
 
+    def test_login_message(self):
+        message = "ERROR: [TikTok] This post may not be comfortable for some audiences. Log in for access."
+        self.assertIn("requires login", YtDlpSource._friendly_error(Exception(message), SHORT))
+
     def test_metadata(self):
         with patch("media_engine.ytdlp_source.yt_dlp.YoutubeDL") as ydl:
             ydl.return_value.__enter__.return_value.extract_info.return_value = dict(

@@ -61,6 +61,8 @@ class YtDlpSource:
 
         message = str(error).lower()
         if "tiktok" in message or "tiktok.com/" in url.lower():
+            if "log in for access" in message or "comfortable for some audiences" in message:
+                return "TikTok requires login for this post. Open it on TikTok to check access."
             if "429" in message or "rate limit" in message:
                 return "TikTok is rate limiting this server. Wait before retrying."
             if any(x in message for x in ("private", "login", "sign in", "401", "captcha", "not a bot")):

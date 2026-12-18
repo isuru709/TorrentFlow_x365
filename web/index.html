@@ -9,7 +9,7 @@
 
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
     <link rel="stylesheet" href="styles.css">
-    <link rel="stylesheet" href="studio.css?v=27">
+    <link rel="stylesheet" href="studio.css?v=28">
 </head>
 <body>
 <div id="tf-shade" hidden></div>
@@ -93,11 +93,11 @@
 <section data-page="player subs" hidden id="tf-viewer">
  <small>PLAYBACK</small><h2 id="tf-player-title">Stream player</h2>
  <div class="tf-box">
- <div class="tf-row"><input id="tf-url" placeholder="HTTPS video, HLS, DASH or YouTube URL" aria-label="Play URL"><button class="tf-primary" id="tf-open">Play link</button></div>
+ <div class="tf-row"><input id="tf-url" placeholder="HTTPS video, HLS, DASH, TikTok or YouTube URL" aria-label="Play URL"><button class="tf-primary" id="tf-open">Play link</button></div>
  <div class="tf-row"><label>Open local video or audio<input type="file" id="tf-local" accept="video/*,audio/*"></label>
  <label>Available download or Studio file<select id="tf-video-list"></select></label><button id="tf-play">Play file</button></div>
  <video controls playsinline preload="metadata" id="tf-video"></video>
- <div id="tf-embed"></div><p id="tf-play-status" role="status"></p>
+ <a id="tf-provider-link" target="_blank" rel="noopener noreferrer" hidden>Open original link ↗</a><div id="tf-embed"></div><p id="tf-play-status" role="status"></p>
  <div class="tf-row" id="tf-controls">
  <button id="tf-back">−10s</button><button id="tf-forward">+10s</button>
  <select id="tf-speed" aria-label="Speed"></select><select id="tf-resolution" aria-label="Quality" hidden></select><select id="tf-audio" aria-label="Audio track" hidden></select>
@@ -160,9 +160,14 @@
 <section data-page="settings" hidden><small>WORKSPACE</small><h2>Settings</h2>
  <div class="tf-box"><h3>Playback &amp; notifications</h3><div class="tf-row"><label><input id="tf-resume" type="checkbox"> Remember playback position on this device</label>
  <button id="tf-forget">Clear positions</button><button id="tf-notify">Enable notifications</button></div></div>
+ <div class="tf-box"><h3>Clean server storage</h3>
+ <p>Remove expired Studio items and this browser’s failed or cancelled media and Studio jobs. Active transfers, paused jobs and torrents are excluded.</p>
+ <label><input type="checkbox" id="tf-clean-ready"> Also remove my completed media, uploads and Studio results on this domain. Shared links to these files will stop working.</label>
+ <div class="tf-row"><button id="tf-clean">Clean server</button><span id="tf-clean-result" role="status"></span></div>
+ </div>
  <div class="tf-box"><h3>Access &amp; storage</h3><p id="tf-config"></p>
  <button id="tf-revoke">Revoke links created in this browser</button>
- <p>Anyone with the site URL can view and download shared files. Job controls work in the browser that started the job. Clearing browser storage removes those controls.</p></div>
+ <p>Anyone with the site URL can view and download shared files. Job controls work in the browser and on the domain that started the job. Clearing browser storage removes those controls.</p></div>
 </section>
 <dialog id="tf-dialog"><button id="tf-dismiss">Close</button><article id="tf-content"></article></dialog>
 </main>
@@ -276,8 +281,8 @@
         </div>
     </div>
 
-    <script src="app.js?v=27"></script>
-    <script src="subtitles.js?v=27"></script>
-    <script src="studio.js?v=27"></script>
+    <script src="app.js?v=28"></script>
+    <script src="subtitles.js?v=28"></script>
+    <script src="studio.js?v=28"></script>
 </body>
 </html>

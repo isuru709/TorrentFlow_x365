@@ -355,6 +355,22 @@ window.studio=(()=>{
   let adaptive, localURL, a=null,b=null,lastTap=0,cleanup=()=>{},generation=0;
   g("resume").checked=tfStorage.tfResume!=="off";
   on("resume",()=>tfStorage.tfResume=g("resume").checked?"on":"off","change");
+  on("clean",async()=>{
+    const output=g("clean-result"),include_ready=g("clean-ready").checked;
+    output.textContent="Checking storage…";
+    try{
+      const plan=await api("/studio/cleanup",{include_ready});
+      const summary=plan.keys.length+" items · "+formatBytes(plan.bytes)+" · "+plan.skipped+" skipped";
+      output.textContent=summary;
+      if(!plan.keys.length)return;
+      if(!confirm("Permanently remove "+summary+"?"+(include_ready?" Completed files are included.":"")+" Torrents are excluded."))return;
+      const result=await api("/studio/cleanup",{include_ready,keys:plan.keys});
+      output.textContent="Removed "+result.keys.length+" items · "+formatBytes(result.bytes)+" in files · "+(plan.keys.length-result.keys.length)+" unchanged";
+      g("clean-ready").checked=false;
+      downloaded=[];checked=0;
+      await Promise.all([refresh(),loadMediaJobs()]);
+    }catch(e){output.textContent=e.message}
+  });
   on("forget",()=>{for(const key of Object.keys(tfStorage))if(key.startsWith("tfPos:"))tfStorage.removeItem(key)});
   function memory(v,id,signal){
     let lastSaved=0;
@@ -408,6 +424,9 @@ window.studio=(()=>{
   let ctrl;
   async function load(url,key,embed=""){
     const seq=++generation;
+    const original=g("provider-link");
+    original.hidden=!url.startsWith("https://");
+    original.href=original.hidden?"":url;
     ctrl?.abort();ctrl=new AbortController();
     if(adaptive){const old=adaptive;adaptive=null;await old.destroy()}
     if(seq!==generation)return;
@@ -417,10 +436,15 @@ window.studio=(()=>{
     g("embed").replaceChildren();movie.hidden=g("controls").hidden=!!embed;
     g("resolution").hidden=g("audio").hidden=true;
     if(embed){
-      const frame=el("iframe");frame.src="https://www.youtube-nocookie.com/embed/"+embed;
-      frame.allowFullscreen=true;frame.title="YouTube player";g("embed").append(frame);return;
+      const frame=el("iframe");
+      frame.referrerPolicy="strict-origin-when-cross-origin";
+      frame.src=embed.src;frame.allow="fullscreen; picture-in-picture; encrypted-media; autoplay";
+      frame.allowFullscreen=true;frame.title=embed.title;
+      g("embed").append(frame);
+      g("play-status").textContent="If the provider limits playback or requires login, open the original link.";
+      return;
     }
-    memory(movie,key,ctrl.signal);
+    if(key)memory(movie,key,ctrl.signal);
     if(/\.(m3u8|mpd)(\?|#|$)/i.test(url)&&!(url.includes(".m3u8")&&movie.canPlayType("application/vnd.apple.mpegurl"))){
       if(!window.shaka)await new Promise((resolve,reject)=>{
         const script=el("script");script.src="/shaka.js";script.onload=resolve;script.onerror=()=>reject(Error("Adaptive playback library unavailable."));document.head.append(script);
@@ -444,10 +468,30 @@ window.studio=(()=>{
   on("audio",()=>adaptive.selectAudioLanguage(val("audio")),"change");
   async function openUrl(){
     const u=http(val("url").trim(),true);
-    let id=u.hostname==="youtu.be"?u.pathname.slice(1):/^(www\.|m\.)?youtube\.com$/.test(u.hostname)?u.searchParams.get("v")||u.pathname.split("/")[2]:"";
-    const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(u.href));
-    await load(u.href,Array.from(new Uint8Array(hash)).join("-"),id&&/^[\w-]{11}$/.test(id)?id:"");
+    const host=u.hostname.replace(/^(www|m|music)\./,"");
+    const original=g("provider-link");
+    original.hidden=false;original.href=u.href;
+    if(["youtube.com","youtube-nocookie.com","youtu.be"].includes(host)){
+      const id=host==="youtu.be"?u.pathname.split("/")[1]:u.searchParams.get("v")||
+        u.pathname.match(/^\/(?:shorts|embed|live|v)\/([\w-]{11})/)?.[1];
+      if(!/^[\w-]{11}$/.test(id||""))throw Error("Use a link to a single YouTube video.");
+      return load(u.href,id,{src:"https://www.youtube-nocookie.com/embed/"+id,title:"YouTube player"});
+    }
+    if(["tiktok.com","vt.tiktok.com","vm.tiktok.com"].includes(host)){
+      const seq=++generation;
+      let id=u.pathname.match(/\/(?:video|embed|v|player\/v1)\/(\d{8,24})(?:\/|\.html|$)/)?.[1];
+      if(!id){
+        try{id=(await api("/studio/tiktok-player",{url:u.href})).id}
+        catch(e){if(seq===generation)g("play-status").textContent=e.message;return}
+      }
+      if(seq!==generation)return;
+      if(!/^\d{8,24}$/.test(id))throw Error("Use the full TikTok video link.");
+      return load(u.href,id,{src:"https://www.tiktok.com/player/v1/"+id,title:"TikTok player"});
+    }
+    const key=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(u.href)))).join("-"):null;
+    await load(u.href,key);
   }
+  on("url",e=>{if(e.key==="Enter")g("open").click()},"keydown");
   function playFile(id){
     if(!id)throw Error("Choose a playable file.");
     go("player");return load(path(id)+"?inline=true",id);
@@ -464,7 +508,7 @@ window.studio=(()=>{
   on("b",()=>{if(a===null||movie.currentTime<=a)throw Error("Set A before B.");b=movie.currentTime;movie.currentTime=a;g("play-status").textContent="Loop "+a.toFixed(1)+" – "+b.toFixed(1)});
   on("clear",()=>{a=b=null;g("play-status").textContent=""});
   movie.addEventListener("timeupdate",()=>{if(b&&movie.currentTime>=b)movie.currentTime=a});
-  movie.addEventListener("error",()=>g("play-status").textContent="Cannot play this source. Check access, format and browser codec support.");
+  movie.addEventListener("error",()=>g("play-status").textContent="Cannot play this link. Use a direct media URL or open the original page. Check access and codec support.");
   const seek=seconds=>movie.currentTime=Math.max(0,movie.currentTime+seconds);
   on("back",()=>seek(-10));on("forward",()=>seek(10));
   on("pip",async()=>{if(!movie.requestPictureInPicture)throw Error("Use your browser’s picture-in-picture control.");await movie.requestPictureInPicture()});
