@@ -130,9 +130,27 @@ class MediaManager:
 
             temp_path.replace(state_path)
 
+            completed = sum(
+                job.state == "completed"
+                for job in self.completed_jobs.values()
+            )
+
+            failed = sum(
+                job.state == "error"
+                for job in self.completed_jobs.values()
+            )
+
+            cancelled = sum(
+                job.state == "cancelled"
+                for job in self.completed_jobs.values()
+            )
+
             logger.info(
-                "Media state saved: %s completed jobs",
-                len(self.completed_jobs)
+                "Media state saved: %s completed, "
+                "%s failed, %s cancelled",
+                completed,
+                failed,
+                cancelled
             )
 
         except Exception as e:

@@ -49,10 +49,16 @@ class CookieManager:
         cookie_path: Optional[Path]
     ):
         if cookie_path is None:
+            logger.info(
+                "Media authentication: anonymous mode"
+            )
             yield
             return
 
-        with TemporaryDirectory(prefix="media-cookies-") as temp_dir:
+        with TemporaryDirectory(
+            prefix="media-cookies-"
+        ) as temp_dir:
+
             temporary_file = Path(temp_dir) / "cookies.txt"
 
             shutil.copyfile(cookie_path, temporary_file)
@@ -60,11 +66,16 @@ class CookieManager:
 
             options["cookiefile"] = str(temporary_file)
 
+            logger.info(
+                "Media authentication: cookie file supplied"
+            )
+
             try:
                 yield
             finally:
                 options.pop("cookiefile", None)
 
+    
     @staticmethod
     def get_cookie_status() -> dict:
         path = CookieManager.get_cookie_path()
