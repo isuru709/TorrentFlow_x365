@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, RedirectResponse
 from pydantic import BaseModel,Field
-from . import transfers as t,tools,access
+from . import transfers as t,tools,access,drive
 from .playback import MIME
 from .catalog import Catalog
 from .transfers import Job, Problem
@@ -17,7 +17,8 @@ class Link(BaseModel):
     delay:int=Field(default=0,ge=0,le=604800)
     priority:int=Field(default=0,ge=0,le=5)
     parallel:bool=False
-    rate:int=Field(default=0,ge=0,le=102400)
+    rate:int=Field(default=0,ge=0)
+    allow_unscanned:bool=False
 
 class Task(BaseModel):
     keys:list[str]=Field(min_length=1,max_length=50)
@@ -25,10 +26,31 @@ class Task(BaseModel):
     start:float=Field(default=0,ge=0,le=86400)
     seconds:float=Field(default=30,ge=.1,le=86400)
 
+class Relink(BaseModel):
+    new_marker: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+@router.post("/link-browser")
+async def link_browser(request:Request, data:Relink):
+    # Only move controls the requesting profile already owns.
+    old = access.browser(request.headers)
+    new = access.browser({"x-tf-edit": data.new_marker})
+    if not old or not new:
+        raise Problem("Missing browser marker.")
+    with t.lock:
+        for key, owner in list(access.created.items()):
+            if owner == old:
+                access.created[key] = new
+        for token, info in list(t.shares.items()):
+            if info[3] == old:
+                t.shares[token] = (*info[:3], new)
+    return {"ok":True}
+
+
 @router.get("/status")
 def status():
     with t.lock:
-        return dict(jobs=[j.view() for j in reversed(list(t.jobs.values()))],limit=t.LIMIT,used=t.usage(),max=t.MAX,
+        return dict(jobs=[j.view() for j in reversed(list(t.jobs.values()))],limit=t.LIMIT,used=t.usage(True),direct_bytes=max(0,t.usage()-t.usage(True)),max=t.MAX,
             ttl=t.TTL,reserve=t.RESERVE,uptime=time.time()-t.started,load=round(os.getloadavg()[0],2),
             memory=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
             cloud=os.getenv("TF_PUBLIC_CLOUD")=="1" and all(os.getenv(x) for x in ("TF_BUCKET","TF_S3_KEY","TF_S3_SECRET")),
@@ -38,9 +60,14 @@ def status():
 def direct(data:Link):
     url=data.url.strip()
     u=t.validate(url)
+    try:
+        url=drive.normalize(url)
+    except drive.DriveError as e:
+        raise Problem(str(e)) from None
     j=Job(u.hostname,"Direct",t.direct,data.delay,data.priority)
+    j.allow_unscanned=data.allow_unscanned
     j.url=url
-    j.parallel=data.parallel
+    j.parallel=data.parallel and not url.startswith(drive.DOWNLOAD)
     j.rate=data.rate*1024
     return t.add(j)
 

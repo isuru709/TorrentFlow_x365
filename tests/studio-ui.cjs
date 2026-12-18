@@ -26,7 +26,15 @@ const calls=[],document={body:new Element("body"),getElementById:id=>{if(!nodes[
 querySelectorAll:s=>s==="[data-page]"?pages:buttons,addEventListener(){},createElement:tag=>new Element(tag)};
 const media={matches:false,addEventListener(key,fn){this.changed=fn}};
 const fixture=[{id:"torrent:test:1",name:"movie.mkv",kind:"torrent"},{id:"media:test:2",name:"clip.mp3",kind:"media"},{id:"torrent:test:3",name:"sub.srt",kind:"torrent"}];
-const context=vm.createContext({document,AbortController,crypto:{},window:{scrollTo(){},matchMedia:()=>media},console,tfStorage:{},URL,
+const partner="https://isuru-09b54b4a431f.herokuapp.com";
+const messages=[],paired=[],browserHandlers={};
+const popup={postMessage:(payload,origin)=>messages.push({payload,origin})};
+const context=vm.createContext({document,AbortController,crypto:{getRandomValues:bytes=>bytes.fill(8)},
+  publicFetch:async (url,opts)=>{paired.push([url,JSON.parse(opts.body)]);return {ok:true,json:async()=>({ok:true})}},
+  window:{scrollTo(){},matchMedia:()=>media,location:{origin:"https://uni.isuruhub.us",hash:""},
+    open:url=>{assert.equal(url,partner+"/#link-controls");return popup},
+    addEventListener:(name,fn)=>browserHandlers[name]=fn},
+  console,tfStorage:{setItem(k,v){this[k]=v}},URL,
 Option:class{constructor(label,value){this.label=label;this.value=value}},formatBytes:x=>x,formatETA:x=>x,showNotification:message=>assert.fail(message),setTimeout(){},
 fetch:async path=>{calls.push(path);return {ok:true,json:async()=>path==="/studio/sources"?fixture:path==="/health"?{}:path==="/studio/status"?{jobs:[],limit:50}:[]}}});
 for(const f of ["subtitles","studio"])vm.runInContext(fs.readFileSync("web/"+f+".js","utf8"),context);
@@ -36,6 +44,14 @@ assert.equal(sub.align(cues,[3,12,22],1),2000);
 assert.match(sub.build(cues,1,2,"en","vtt"),/00:00:03.000/);
 assert.equal(sub.parse(sub.build(cues,1,0,"en","srt"))[1].text,"සිංහල 🎬");
 (async()=>{
+  await nodes["tf-pair"].handlers.click({});
+  await browserHandlers.message({source:popup,origin:"https://example.org",data:"tf-ready"});
+  assert.equal(messages.length,0);
+  await browserHandlers.message({source:popup,origin:partner,data:"tf-ready"});
+  assert.equal(messages[0].origin,partner);
+  await browserHandlers.message({source:popup,origin:partner,data:"tf-linked"});
+  assert.equal(paired[0][0],"/studio/link-browser");
+  assert.equal(context.tfStorage["tf-edit-v1"],messages[0].payload.key);
   for(const [url,src] of [
     ["https://www.youtube.com/watch?v=3xna16AdTJo","https://www.youtube-nocookie.com/embed/3xna16AdTJo"],
     ["https://youtu.be/3xna16AdTJo/","https://www.youtube-nocookie.com/embed/3xna16AdTJo"],
@@ -81,5 +97,10 @@ assert.equal(sub.parse(sub.build(cues,1,0,"en","srt"))[1].text,"සිංහල 
   task.value="mp3";await task.handlers.change({});
   assert(nodes["tf-extra"].hidden);
   assert.equal(nodes["tf-first"].children.length,2);
+  for(const [op,start,length] of [["trim",true,true],["gif",true,true],["thumb",true,false],["mp3",false,false],["embed",false,false],["inspect",false,false]]){
+    task.value=op;await task.handlers.change({});
+    assert.equal(nodes["tf-start-box"].hidden,!start);
+    assert.equal(nodes["tf-length-box"].hidden,!length);
+  }
   console.log("10 sidebar destinations and subtitle operations passed.");
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -19,36 +19,36 @@ class WorkspaceTests(unittest.TestCase):
         self.client = TestClient(app, base_url=ALIAS)
         self.addCleanup(self.client.close)
 
-    def test_one_browser_origin(self):
-        for entry in ["/", "/index.html", "/?video=a%26b&other=1", "/s", "/s/"]:
-            result = self.client.get(entry)
-            self.assertEqual([h.status_code for h in result.history], [307])
-            self.assertEqual(result.history[0].headers["cache-control"], "no-store")
-            expected = entry.replace("/index.html","/").replace("/s/","/s")
-            self.assertEqual(str(result.url), SITE+expected)
-            self.assertEqual(result.status_code, 200)
-        for host in [SITE,"https://localhost",ALIAS+".example.org"]:
-            self.assertFalse(self.client.get(host+"/").history)
+    def test_both_addresses_open_directly(self):
+        for origin in [SITE, ALIAS]:
+            for page in ["/", "/?video=demo", "/s"]:
+                r=self.client.get(origin+page)
+                self.assertEqual(r.status_code,200)
+                self.assertFalse(r.history)
+                self.assertEqual(str(r.url),origin+page)
 
     def test_data_routes_stay_direct(self):
         for path in ["/studio/status","/studio/sources","/health","/api/media/jobs","/api/torrents","/studio/file/unknown","/app.js"]:
             self.assertFalse(self.client.get(path).history)
-        self.assertIsNone(access.workspace_entry({"type":"websocket","path":"/ws"}))
         self.assertFalse(self.client.post("/studio/cleanup",json={}).history)
 
     def test_edit_on_either_entry(self):
         keys = {SITE:"e"*64, ALIAS:"f"*64}
-        def open_from(url):
-            origin = str(self.client.get(url).url).rstrip("/")
-            return origin, {"x-tf-edit":keys[origin]}
-        for first,second in [(ALIAS,SITE),(SITE,ALIAS)]:
-            one,headers = open_from(first)
-            j = self.client.post(one+"/studio/upload",headers={**headers,"x-file-name":"sample.txt"},content=b"hello").json()
-            two,headers = open_from(second)
-            path = two+"/studio/action/"+j["id"]+"/remove"
-            self.assertEqual(self.client.get(two+"/studio/file/"+j["id"]).content,b"hello")
+        ids=[]
+        for host,key in keys.items():
+            r=self.client.post(host+"/studio/upload",headers={"x-tf-edit":key,"x-file-name":"sample.txt"},content=b"hello")
+            ids.append(r.json()["id"])
+        self.assertEqual(self.client.post(ALIAS+"/studio/action/"+ids[0]+"/remove",
+                          headers={"x-tf-edit":keys[ALIAS]}).status_code,403)
+        shared="d"*64
+        for host,key in keys.items():
+            res=self.client.post(host+"/studio/link-browser",headers={"x-tf-edit":key},json={"new_marker":shared})
+            self.assertEqual(res.status_code,200)
+        for host,jid in zip([ALIAS,SITE],ids):
+            path=host+"/studio/action/"+jid+"/remove"
+            self.assertEqual(self.client.get(host+"/studio/file/"+jid).content,b"hello")
             self.assertEqual(self.client.post(path,headers={"x-tf-edit":"b"*64}).status_code,403)
-            self.assertEqual(self.client.post(path,headers=headers).status_code,200)
+            self.assertEqual(self.client.post(path,headers={"x-tf-edit":shared}).status_code,200)
 
     @unittest.skipUnless(importlib.util.find_spec("segno"), "QR library available in deployment image")
     def test_qr(self):

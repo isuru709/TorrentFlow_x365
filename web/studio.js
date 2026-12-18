@@ -96,7 +96,7 @@ window.studio=(()=>{
       media:button("Media downloader",()=>{setMedia(s);go("media")}),
       sub:button("Get subtitles",()=>{g("links").value=s;go("direct")})
     };
-    const first=["srt","vtt","ass"].includes(ext)?"sub":/^(mp4|mov|mp3|m3u8|mpd|webm|ogg|wav)$/.test(ext)?"play":
+    const first=["drive.google.com","drive.usercontent.google.com"].includes(u.hostname)?"direct":["srt","vtt","ass"].includes(ext)?"sub":/^(mp4|mov|mp3|m3u8|mpd|webm|ogg|wav)$/.test(ext)?"play":
       /^(zip|gz|iso|pdf|rar|7z|tar|bin|exe|deb|apk|mkv|jpg|png)$/.test(ext)?"direct":"media";
     choices[first].className="tf-primary";
     target.append(choices[first],...Object.entries(choices).filter(([k])=>k!==first&&k!=="sub").map(([,b])=>b));
@@ -107,9 +107,10 @@ window.studio=(()=>{
     if(!urls.length||urls.length>30)throw Error("Enter 1 to 30 links.");
     const errors=[],remaining=[];
     for(const url of urls){
-      try{await api("/studio/direct",{url,parallel:g("parallel").checked,delay:Math.round(+val("delay")*60),rate:+val("rate"),priority:+val("priority")})}
+      try{await api("/studio/direct",{url,allow_unscanned:g("unscanned").checked,parallel:g("parallel").checked,delay:Math.round(+val("delay")*60),rate:+val("rate"),priority:+val("priority")})}
       catch(e){errors.push(e.message);remaining.push(url)}
     }
+    g("unscanned").checked=false;
     g("links").value=remaining.join("\n");await refresh();
     if(errors.length)throw Error(errors[0]);
   });
@@ -129,7 +130,10 @@ window.studio=(()=>{
   on("upload-btn",async()=>{for(const f of g("upload").files)await upload(f);await refresh()});
   async function task(keys,op){
     if(!keys.length||!keys[0])throw Error("Select a source file.");
-    await api("/studio/tool",{keys,op,start:+val("start"),seconds:+val("seconds")});
+    const request={keys,op};
+    if(["trim","gif","thumb"].includes(op))request.start=+val("start");
+    if(["trim","gif"].includes(op))request.seconds=+val("seconds");
+    await api("/studio/tool",request);
     await refresh();
   }
   on("op",render,"change");
@@ -257,6 +261,8 @@ window.studio=(()=>{
     else if(["mp3","aac","flac","wav","opus","speech","trim","remux"].includes(op))compatible=av;
     else if(["mp4","compress","thumb","gif"].includes(op))compatible=visual;
     populate("first",all.filter(compatible));
+    g("start-box").hidden=!["trim","gif","thumb"].includes(op);
+    g("length-box").hidden=!["trim","gif"].includes(op);
     g("extra").hidden=!["join","embed"].includes(op);
     g("extra-label").textContent=op==="join"?"Audio source":"Subtitle file";
     populate("second",all.filter(j=>j.id!==val("first")&&(op==="join"?av(j):op==="embed"&&sub(j))));
@@ -272,7 +278,7 @@ window.studio=(()=>{
       list("recent",jobs.slice(0,4));
     }
     if(page==="direct"){
-      g("limits").textContent=formatBytes(data.max)+" per file · "+formatBytes(data.limit)+" workspace · "+data.ttl/3600+" h retention. Temporary files disappear on server restart.";
+      g("limits").textContent="Direct files occupy "+formatBytes(data.direct_bytes||0)+". No fixed file size cap. "+formatBytes(data.reserve)+" disk reserve · "+data.ttl/3600+" h retention. Server restarts clear temporary files.";
       list("transfers",jobs.filter(j=>j.kind==="Direct"));
     }
     if(page==="tools")list("tool-jobs",jobs.filter(j=>j.kind!=="Direct"));
@@ -363,6 +369,46 @@ window.studio=(()=>{
   let adaptive, localURL, a=null,b=null,lastTap=0,cleanup=()=>{},generation=0;
   g("resume").checked=tfStorage.tfResume!=="off";
   on("resume",()=>tfStorage.tfResume=g("resume").checked?"on":"off","change");
+  // A user click opens the other trusted site. Both opt into a fresh marker.
+  // Never put the marker in a URL, query string, or persistent server record.
+  const sites=["https://uni.isuruhub.us","https://isuru-09b54b4a431f.herokuapp.com"];
+  const here=window.location?.origin,peer=sites.find(site=>site!==here);
+  if(sites.includes(here)){
+    let popup,deadline=0,marker="";
+    const pairing=window.location.hash==="#link-controls"&&window.opener;
+    g("pair").hidden=false;
+    async function adopt(key){
+      await api("/studio/link-browser",{new_marker:key});
+      tfStorage.setItem("tf-edit-v1",key);
+    }
+    on("pair",()=>{
+      deadline=Date.now()+90000;
+      popup=window.open(peer+"/#link-controls","_blank","popup,width=540,height=630");
+      if(!popup)throw Error("Allow the connection popup and try again.");
+      g("paired").textContent="Approve the link in the other window.";
+    });
+    window.addEventListener("message",async e=>{
+      if(e.origin!==peer)return;
+      try{
+        if(pairing&&e.source===window.opener&&e.data?.type==="tf-link"&&/^[a-f0-9]{64}$/.test(e.data.key)){
+          if(!confirm("Link your own TorrentFlow job controls with "+peer+" in this browser?"))return;
+          await adopt(e.data.key);
+          e.source.postMessage("tf-linked",peer);
+          window.close();
+        }else if(popup&&e.source===popup&&Date.now()<deadline){
+          if(e.data==="tf-ready"){
+            marker=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,"0")).join("");
+            popup.postMessage({type:"tf-link",key:marker},peer);
+          }else if(e.data==="tf-linked"&&marker){
+            deadline=0;
+            await adopt(marker);
+            g("paired").textContent="Controls linked for this browser.";
+          }
+        }
+      }catch(err){fail(err)}
+    });
+    if(pairing)window.opener.postMessage("tf-ready",peer);
+  }
   on("clean",async()=>{
     const output=g("clean-result"),include_ready=g("clean-ready").checked;
     output.textContent="Checking storage…";

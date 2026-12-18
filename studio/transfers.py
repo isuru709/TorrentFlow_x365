@@ -2,6 +2,7 @@
 import hashlib, http.client, ipaddress, os, re, secrets, shutil, socket, ssl
 import tempfile, threading, time, mimetypes, zipfile
 from email.message import Message
+from . import drive
 from pathlib import Path
 from urllib.parse import urlsplit, urljoin, unquote, quote
 
@@ -23,18 +24,19 @@ def clean(name):
     name=re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]',"_",name)
     return name.encode()[:175].decode("utf8","ignore").strip(". ") or "download"
 
-def usage():
+def usage(exclude_direct=False):
+    excluded = {p for j in list(jobs.values()) if j.kind=="Direct" for p in (j.file,j.part)} if exclude_direct else set()
     total=0
     for p in ROOT.glob("*"):
         try:
-            if p.is_file(): total+=p.stat().st_size
+            if p not in excluded and p.is_file(): total+=p.stat().st_size
         except FileNotFoundError:
             continue
     return total
 
 def capacity(n):
     with lock:
-        if n<0 or usage()+n>LIMIT or shutil.disk_usage(ROOT).free<RESERVE+n:
+        if n<0 or usage(True)+n>LIMIT or shutil.disk_usage(ROOT).free<RESERVE+n:
             raise Problem("Studio limit or free-space reserve reached.")
 
 def asset(key):
@@ -103,6 +105,32 @@ def request(url,offset,validator):
         conn.close()
     raise Problem("Too many redirects.")
 
+def direct_capacity(n):
+    if n < 0 or shutil.disk_usage(ROOT).free < RESERVE+n:
+        raise Problem("Not enough server space after reserving free disk for other downloads.")
+
+
+def direct_response(j,offset):
+    url = j.url
+    if urlsplit(url).hostname != drive.HOST:
+        return request(url,offset,j.tag)
+    for attempt in range(2):
+        c,r,u = request(url,offset,j.tag)
+        try:
+            if r.status in (403,404,429) or u.hostname=="accounts.google.com":
+                raise Problem("Drive denied this request. Check public access, download permissions and quota.")
+            if not r.getheader("Content-Type","").lower().startswith("text/html"):
+                return c,r,u
+            if attempt or u.hostname != drive.HOST:
+                raise Problem("Drive requires sign-in or declined the download. Check sharing and quota.")
+            url = drive.confirmation(j.url,r.read(524288).decode("utf8","replace"),j.allow_unscanned)
+        except drive.DriveError as e:
+            raise Problem(str(e)) from None
+        finally:
+            if r.status not in (200,206) or r.getheader("Content-Type","").lower().startswith("text/html") or u.hostname=="accounts.google.com":
+                c.close()
+
+
 def parallel(j,first):
     """Optional two-stream fetch. Require a strong validator and exact byte ranges."""
     from concurrent.futures import ThreadPoolExecutor
@@ -128,7 +156,7 @@ def parallel(j,first):
                         counts[index]+=len(chunk)
                         j.size=sum(counts)
                         j.speed=j.size/max(.1,time.monotonic()-start)
-                        if counts[index]%4194304==0: capacity(0)
+                        if counts[index]%4194304==0: direct_capacity(524288)
             except Exception:
                 abort.set()
                 raise
@@ -148,7 +176,7 @@ def parallel(j,first):
 
 def direct(j):
     offset=j.part.stat().st_size if j.part.exists() and j.tag else 0
-    c,r,u=request(j.url,offset,j.tag)
+    c,r,u=direct_response(j,offset)
     try:
         if r.status in (429,500,502,503,504):
             raise OSError("Temporary failure")
@@ -174,9 +202,7 @@ def direct(j):
             offset=0
             j.total=length
             j.part.unlink(missing_ok=True)
-        if j.total>MAX:
-            raise Problem("File exceeds the per-file limit.")
-        capacity(max(0,j.total-offset))
+        direct_capacity(max(0,j.total-offset))
         j.tag=tag
         msg=Message()
         msg["Content-Disposition"]=r.getheader("Content-Disposition","")
@@ -191,9 +217,7 @@ def direct(j):
                 j.check()
                 data=r.read(256*1024)
                 if not data: break
-                if j.size+len(data)>MAX: raise Problem("File too large.")
-                if not j.total or j.size//4194304!=(j.size+len(data))//4194304:
-                    capacity(len(data))
+                direct_capacity(len(data))
                 out.write(data)
                 j.size+=len(data)
                 elapsed=time.monotonic()-stamp
@@ -221,6 +245,7 @@ class Job:
         self.file=ROOT/self.id
         self.message=self.digest=self.url=self.action=""
         self.size=self.total=self.speed=self.rate=self.expires=0
+        self.allow_unscanned=False
         self.parallel=False
         self.tag=None
 
@@ -236,7 +261,7 @@ class Job:
 
     def finish(self):
         self.size=self.part.stat().st_size
-        if not 0<self.size<=MAX:
+        if self.size<=0 or (self.kind!="Direct" and self.size>MAX):
             raise Problem("No usable output, or file too large.")
         sha=hashlib.sha256()
         with self.part.open("rb") as f:
