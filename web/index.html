@@ -9,7 +9,7 @@
 
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
     <link rel="stylesheet" href="styles.css">
-    <link rel="stylesheet" href="studio.css?v=25">
+    <link rel="stylesheet" href="studio.css?v=26">
 </head>
 <body>
     <div class="app-bg"></div>
@@ -43,6 +43,7 @@
                 </div>
             </div>
         </header>
+        <p class="section-hint" style="display:block;margin-bottom:16px">Public workspace · Everyone can see and download shared files. Keep private files and personal links off this site.</p>
 
 <button id="tf-toggle" aria-controls="tf-nav" aria-expanded="false">☰ Menu</button>
 <aside id="tf-nav" class="tf">
@@ -62,11 +63,11 @@
     <button data-tab="history"><i>↺</i>History</button>
     <button data-tab="settings"><i>⚙</i>Settings</button>
   </nav>
-  <form action="/owner/logout" method="post"><button>Sign out everywhere</button></form>
+
 </aside>
 <main class="tf" id="tf-main">
 <section data-page="home">
- <small>PERSONAL WORKSPACE</small><h2>Dashboard</h2>
+ <small>PUBLIC WORKSPACE</small><h2>Dashboard</h2>
  <div id="tf-metrics" class="tf-grid"></div>
  <div class="tf-box">
   <h3>Start with a link</h3>
@@ -149,16 +150,16 @@
  <p>Selection applies to studio files only. Torrent and media sources below are read-only.</p></div>
  <div id="tf-files"></div>
  <h3>Original downloads</h3><button id="tf-sources">Refresh sources</button><div id="tf-originals"></div>
- <h3>Private archive</h3><button id="tf-cloud">List archived files</button><div id="tf-objects"></div>
+ <h3>Shared archive</h3><button id="tf-cloud">List archived files</button><div id="tf-objects"></div>
 </section>
 <section data-page="history" hidden><small>ACTIVITY</small><h2>History</h2><p>Studio history lasts for this server session. Source history follows the original download managers.</p>
  <div id="tf-history"></div><div id="tf-past"></div></section>
-<section data-page="settings" hidden><small>OWNER</small><h2>Settings</h2>
+<section data-page="settings" hidden><small>WORKSPACE</small><h2>Settings</h2>
  <div class="tf-box"><h3>Playback &amp; notifications</h3><div class="tf-row"><label><input id="tf-resume" type="checkbox"> Remember playback position on this device</label>
  <button id="tf-forget">Clear positions</button><button id="tf-notify">Enable notifications</button></div></div>
  <div class="tf-box"><h3>Access &amp; storage</h3><p id="tf-config"></p>
- <button id="tf-revoke">Revoke all shared links</button>
- <p>Owner sessions expire after 12 hours. Sign out everywhere to close all browser sessions. Limits and integrations are configured on the server.</p></div>
+ <button id="tf-revoke">Revoke links created in this browser</button>
+ <p>Anyone with the site URL can view and download shared files. Job controls work in the browser that started the job. Clearing browser storage removes those controls.</p></div>
 </section>
 <dialog id="tf-dialog"><button id="tf-dismiss">Close</button><article id="tf-content"></article></dialog>
 </main>
@@ -272,8 +273,8 @@
         </div>
     </div>
 
-    <script src="app.js?v=25"></script>
-    <script src="subtitles.js?v=25"></script>
-    <script src="studio.js?v=25"></script>
+    <script src="app.js?v=26"></script>
+    <script src="subtitles.js?v=26"></script>
+    <script src="studio.js?v=26"></script>
 </body>
 </html>

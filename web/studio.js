@@ -25,8 +25,7 @@ window.studio=(()=>{
     const href=URL.createObjectURL(blob),a=link(name,href);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(href),30000);
   }
   async function api(path,body=null,type="json"){
-    const r=await fetch(path,body===null?{cache:"no-store"}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-    if(r.status===401){location.replace("/");throw Error("Session expired.")}
+    const r=await (body===null ? fetch : publicFetch)(path,body===null?{cache:"no-store"}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     if(!r.ok){const data=await r.json().catch(()=>({}));throw Error(typeof data.detail==="string"?data.detail:"Check the input and try again.")}
     return r[type]();
   }
@@ -88,6 +87,7 @@ window.studio=(()=>{
     return new Promise((resolve,reject)=>{
       const x=new XMLHttpRequest(),meter=g("upload-meter");
       x.open("POST","/studio/upload");
+      x.setRequestHeader("X-TF-Edit",editMarker());
       x.setRequestHeader("X-File-Name",encodeURIComponent(file.name));
       x.upload.onprogress=e=>{meter.hidden=false;meter.value=e.loaded*100/Math.max(1,e.total)};
       x.onloadend=()=>meter.hidden=true;
@@ -118,14 +118,13 @@ window.studio=(()=>{
   }
   on("dismiss",()=>g("dialog").close());
   async function share(item){
-    const mins=el("input"),pw=el("input"),once=el("input"),l=el("label","One download ");
+    const mins=el("input"),once=el("input"),l=el("label","One download ");
     mins.type="number";mins.value=15;mins.min=1;mins.max=1440;
-    pw.type="password";pw.placeholder="Optional link password";pw.autocomplete="new-password";
     once.type="checkbox";once.checked=true;l.append(once);
-    dialog(el("h3","Share a studio file"),el("p","Expires in minutes or when the file is removed, whichever comes first."),row(mins,pw),row(l,button("Create link",async()=>{
-      const {token}=await api("/studio/share",{key:item.id,minutes:+mins.value,password:pw.value,once:once.checked});
+    dialog(el("h3","Share a studio file"),el("p","Set expiry in minutes. The original file remains public in Files."),row(mins),row(l,button("Create link",async()=>{
+      const {token}=await api("/studio/share",{key:item.id,minutes:+mins.value,once:once.checked});
       const url=location.origin+"/s#"+token;
-      dialog(el("h3","Private link"),el("p",url),button("Copy",()=>navigator.clipboard.writeText(url)));
+      dialog(el("h3","Shared link"),el("p",url),button("Copy",()=>navigator.clipboard.writeText(url)));
       const qr=el("img");qr.alt="Download QR code";
       qr.src=URL.createObjectURL(await api("/studio/qr",[url],"blob"));
       qr.onload=()=>URL.revokeObjectURL(qr.src);
@@ -225,7 +224,7 @@ window.studio=(()=>{
         list("files",arr);
       }
     }
-    g("config").textContent=["Sessions "+data.sessions,"2FA "+(data.otp?"on":"off"),"S3 "+(data.cloud?"on":"off"),"Translation "+(data.translate?"on":"off"),
+    g("config").textContent=["Public access","S3 "+(data.cloud?"on":"off"),"Translation "+(data.translate?"on":"off"),
       "Peak app memory "+formatBytes(data.memory),"System load "+data.load,"Uptime "+formatETA(Math.floor(data.uptime)),
       "Disk reserve "+formatBytes(data.reserve),"Retention "+data.ttl/3600+" h"].join(" · ");
   }
@@ -255,9 +254,9 @@ window.studio=(()=>{
     g(page==="history"?"past":"originals").replaceChildren(...nodes);
   }
   on("sources",sourceList);
-  on("revoke",async()=>{await api("/studio/revoke",{});showNotification("Shared links revoked","success")});
+  on("revoke",async()=>{await api("/studio/revoke",{});showNotification("Your links revoked","success")});
   on("cloud",async()=>{
-    if(!data.cloud)throw Error("Configure private S3 storage first.");
+    if(!data.cloud)throw Error("Shared archive is disabled.");
     const files=await api("/studio/cloud");
     g("objects").replaceChildren(...(files.length?files.map(f=>row(link(f.name+" · "+formatBytes(f.size),"/studio/cloud/file?key="+encodeURIComponent(f.key)))):[el("p","No archived files.")]));
   });

@@ -59,50 +59,40 @@ class PieceTests(unittest.TestCase):
         self.assertEqual(self.c.get("/",headers={"Range":f"bytes={end}-"}).content,self.payload[end:end+32768])
 
 
-class AccessTests(unittest.TestCase):
+class PublicTests(unittest.TestCase):
     def setUp(self):
         app=FastAPI()
         install(app,None)
-        self.site="https://testserver"
-        self.c=TestClient(app,base_url=self.site)
-        self.headers={"origin":self.site}
-        self.secret="test-passphrase-12345678"
-        for key,value in [("password",hashlib.sha256(self.secret.encode()).hexdigest()),("otp","")]:
-            p=patch.object(access,key,value)
-            p.start()
-            self.addCleanup(p.stop)
+        self.c=TestClient(app,base_url="https://testserver")
+        self.one={"X-TF-Edit":"a"*64,"Origin":"https://another.example"}
+        self.two={"X-TF-Edit":"b"*64}
 
-    def login(self):
-        r=self.c.post("/owner/login",headers=self.headers,data={"password":self.secret},follow_redirects=False)
-        self.assertEqual(r.status_code,303)
-
-    def test_session(self):
-        self.assertEqual(self.c.get("/studio/status").status_code,401)
-        self.login()
+    def test_no_signin(self):
         self.assertEqual(self.c.get("/studio/status").status_code,200)
-        self.assertEqual(self.c.post("/studio/direct",json={"url":"https://example.com/file"},headers={"origin":"https://other.test"}).status_code,403)
-        self.c.post("/owner/logout",headers=self.headers)
-        self.assertEqual(self.c.get("/studio/status").status_code,401)
+        self.assertEqual(self.c.get("/owner/login").status_code,404)
+        self.assertEqual(self.c.post("/owner/logout").status_code,404)
+        self.assertEqual(self.c.post("/admin/clean").status_code,404)
+        self.assertEqual(self.c.post("/studio/qr",json=[]).status_code,400)
 
-    def test_isolated_upload_and_link(self):
-        self.login()
-        r=self.c.post("/studio/upload",content=b"demo",headers={**self.headers,"x-file-name":"demo.txt"})
+    def test_public_files_and_controls(self):
+        r=self.c.post("/studio/upload",headers={**self.one,"X-File-Name":"example.txt"},content=b"media")
+        self.assertEqual(r.status_code,200)
         key=r.json()["id"]
-        self.assertEqual(self.c.get("/studio/file/"+key).content,b"demo")
-        r=self.c.post("/studio/share",json={"key":key,"minutes":1,"once":True,"password":"test"},headers=self.headers)
+        self.assertEqual(self.c.get("/studio/file/"+key,headers=self.two).content,b"media")
+        url="/studio/action/"+key+"/remove"
+        self.assertEqual(self.c.post(url,headers=self.two).status_code,403)
+        self.assertEqual(self.c.post(url).status_code,403)
+        self.assertEqual(self.c.post(url,headers=self.one).status_code,200)
+
+    def test_shares(self):
+        r=self.c.post("/studio/upload",content=b"demo",headers={**self.one,"x-file-name":"demo.txt"})
+        key=r.json()["id"]
+        r=self.c.post("/studio/share",json={"key":key,"minutes":1,"once":True},headers=self.one)
         token=r.json()["token"]
-        self.c.cookies.clear()
-        self.assertEqual(self.c.get("/studio/file/"+key).status_code,401)
-        for value,code in [("bad",403),("test",200),("test",410)]:
-            r=self.c.post("/studio/redeem",headers=self.headers,data={"token":token,"password":value})
-            self.assertEqual(r.status_code,code)
-        t.action(t.jobs[key],"remove")
-
-    def test_otp_replay(self):
-        with patch.object(access,"otp","GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),patch.object(access,"last_otp",-1):
-            self.assertTrue(access.verify_otp("287082",59))
-            self.assertFalse(access.verify_otp("287082",59))
-
+        self.c.post("/studio/revoke",headers=self.two)
+        for code in [200,410]:
+            self.assertEqual(self.c.post("/studio/redeem",data={"token":token}).status_code,code)
+        self.c.post("/studio/action/"+key+"/remove",headers=self.one)
 
 class WorkTests(unittest.TestCase):
     def test_blocked_links(self):

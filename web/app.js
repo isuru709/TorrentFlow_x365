@@ -3,6 +3,19 @@
 // =========================================================
 
 const API_BASE = window.location.origin;
+// A random browser marker protects edit actions without requiring a login.
+function editMarker() {
+  let key = localStorage.getItem("tf-edit-v1");
+  if (!key) {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem("tf-edit-v1",key);
+  }
+  return key;
+}
+function publicFetch(url, options = {}) {
+  if (!["POST","DELETE"].includes(options.method)) return fetch(url,options);
+  return fetch(url, {...options,redirect:"error",headers:{...options.headers,"X-TF-Edit":editMarker()}});
+}
 let ws = null;
 let reconnectTimeout = null;
 let reconnectDelay = 3000;
@@ -126,7 +139,7 @@ async function addMagnet() {
   button.disabled = true;
 
   try {
-    const response = await fetch(`${API_BASE}/api/download`, {
+    const response = await publicFetch(`${API_BASE}/api/download`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, sequential }),
@@ -217,7 +230,7 @@ async function uploadTorrent() {
   showNotification("📤 Uploading torrent file…", "info");
 
   try {
-    const response = await fetch(
+    const response = await publicFetch(
       `${API_BASE}/api/upload-torrent?sequential=${sequential}`,
       {
         method: "POST",
@@ -244,7 +257,7 @@ async function uploadTorrent() {
 // ---------------------------------------------------------
 async function loadMediaJobs() {
   try {
-    const response = await fetch(`${API_BASE}/api/media/jobs?ts=${Date.now()}`, {
+    const response = await publicFetch(`${API_BASE}/api/media/jobs?ts=${Date.now()}`, {
       cache: "no-store",
       headers: { "Cache-Control": "no-cache" },
     });
@@ -259,7 +272,7 @@ async function loadMediaJobs() {
 
 async function loadTorrents() {
   try {
-    const response = await fetch(`${API_BASE}/api/torrents?ts=${Date.now()}`, {
+    const response = await publicFetch(`${API_BASE}/api/torrents?ts=${Date.now()}`, {
       cache: "no-store",
       headers: { "Cache-Control": "no-cache" },
     });
@@ -562,10 +575,10 @@ function setupTorrentEventListeners() {
 async function pauseTorrent(id) {
   if (!id) return;
   try {
-    const response = await fetch(`${API_BASE}/api/torrents/${id}/pause`, {
+    const response = await publicFetch(`${API_BASE}/api/torrents/${id}/pause`, {
       method: "POST",
     });
-    if (!response.ok) throw new Error(response.statusText);
+    if (!response.ok) throw new Error(response.status===403 ? "Use the browser that started this job." : response.statusText);
     showNotification("✓ Torrent paused", "success");
     setTimeout(loadTorrents, 500);
   } catch (error) {
@@ -576,10 +589,10 @@ async function pauseTorrent(id) {
 async function resumeTorrent(id) {
   if (!id) return;
   try {
-    const response = await fetch(`${API_BASE}/api/torrents/${id}/resume`, {
+    const response = await publicFetch(`${API_BASE}/api/torrents/${id}/resume`, {
       method: "POST",
     });
-    if (!response.ok) throw new Error(response.statusText);
+    if (!response.ok) throw new Error(response.status===403 ? "Use the browser that started this job." : response.statusText);
     showNotification("✓ Torrent resumed", "success");
     setTimeout(loadTorrents, 500);
   } catch (error) {
@@ -592,7 +605,7 @@ async function downloadTorrent(id, jobType = "torrent") {
   window.currentModalJobType = jobType;
   try {
     const route = jobType === "media" ? "media" : "torrents";
-    const response = await fetch(`${API_BASE}/api/${route}/${id}/files`);
+    const response = await publicFetch(`${API_BASE}/api/${route}/${id}/files`);
     const files = await response.json();
 
     if (!response.ok) {
@@ -799,22 +812,22 @@ async function deleteTorrent(id, jobType = "torrent") {
 
   try {
     if (deleteFiles) {
-      const response = await fetch(
+      const response = await publicFetch(
         `${API_BASE}/api/${route}/${id}?delete_files=true`,
         {
           method: "DELETE",
         },
       );
-      if (!response.ok) throw new Error(response.statusText);
+      if (!response.ok) throw new Error(response.status===403 ? "Use the browser that started this job." : response.statusText);
       showNotification("🗑️ Item and files deleted", "success");
     } else {
-      const response = await fetch(
+      const response = await publicFetch(
         `${API_BASE}/api/${route}/${id}?delete_files=false`,
         {
           method: "DELETE",
         },
       );
-      if (!response.ok) throw new Error(response.statusText);
+      if (!response.ok) throw new Error(response.status===403 ? "Use the browser that started this job." : response.statusText);
       showNotification("🗑️ Item removed from list", "success");
     }
     setTimeout(jobType === "media" ? loadMediaJobs : loadTorrents, 500);
@@ -845,7 +858,7 @@ function updateStats(count, downloadSpeed, uploadSpeed) {
 
 async function updateStorageInfo() {
   try {
-    const response = await fetch(`${API_BASE}/health`);
+    const response = await publicFetch(`${API_BASE}/health`);
     const data = await response.json();
 
     if (data.storage) {
@@ -1130,7 +1143,7 @@ async function startMediaDownload(
   ).checked;
 
   try {
-    const res = await fetch(`${API_BASE}/api/media/download`, {
+    const res = await publicFetch(`${API_BASE}/api/media/download`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

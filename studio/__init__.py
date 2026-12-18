@@ -29,8 +29,8 @@ def status():
         return dict(jobs=[j.view() for j in reversed(list(t.jobs.values()))],limit=t.LIMIT,used=t.usage(),max=t.MAX,
             ttl=t.TTL,reserve=t.RESERVE,uptime=time.time()-t.started,load=round(os.getloadavg()[0],2),
             memory=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
-            cloud=all(os.getenv(x) for x in ("TF_BUCKET","TF_S3_KEY","TF_S3_SECRET")),
-            translate=bool(os.getenv("TF_TRANSLATE_KEY")),otp=bool(access.otp),sessions=len(access.sessions))
+            cloud=os.getenv("TF_PUBLIC_CLOUD")=="1" and all(os.getenv(x) for x in ("TF_BUCKET","TF_S3_KEY","TF_S3_SECRET")),
+            translate=os.getenv("TF_PUBLIC_TRANSLATE")=="1" and bool(os.getenv("TF_TRANSLATE_KEY")))
 
 @router.post("/direct")
 def direct(data:Link):
@@ -74,6 +74,7 @@ async def upload(request:Request):
 def tool(data:Task):
     first=t.asset(data.keys[0])
     if data.op=="archive":
+        if os.getenv("TF_PUBLIC_CLOUD")!="1": raise Problem("Public archive access is disabled.")
         return t.add(Job(first.name,"Archive",lambda j:tools.archive(j,first.id)))
     if data.op not in tools.types: raise Problem("Unknown tool.")
     name=t.clean(Path(first.name).stem[:32])[:32]+"-"+data.op+"."+tools.types[data.op]
@@ -81,10 +82,12 @@ def tool(data:Task):
 
 @router.post("/translate")
 def translation(lines:list[str]):
+    if os.getenv("TF_PUBLIC_TRANSLATE")!="1": raise Problem("Translation is disabled on this public server.")
     return tools.translate(lines)
 
 @router.get("/cloud")
 def stored():
+    if os.getenv("TF_PUBLIC_CLOUD")!="1": raise Problem("Public archive access is disabled.")
     try:
         response=tools.cloud().list_objects_v2(Bucket=os.environ["TF_BUCKET"],Prefix="torrentflow/",MaxKeys=500)
         return [{"name":x["Key"].split("/")[-1],"size":x["Size"],"key":x["Key"]} for x in response.get("Contents",[])]
@@ -92,6 +95,7 @@ def stored():
 
 @router.get("/cloud/file")
 def cloud_file(key:str):
+    if os.getenv("TF_PUBLIC_CLOUD")!="1": raise Problem("Public archive access is disabled.")
     if not re.fullmatch(r"torrentflow/[0-9a-f]{24}/[^/]+",key): raise Problem("Unknown object.")
     try:
         link=tools.cloud().generate_presigned_url("get_object",Params={"Bucket":os.environ["TF_BUCKET"],"Key":key,
@@ -112,27 +116,30 @@ class Share(BaseModel):
     key:str
     minutes:int=Field(ge=1,le=1440)
     once:bool=True
-    password:str=Field(default="",max_length=128)
 
 @router.post("/share")
-def share(data:Share):
+def share(data:Share, request:Request):
     item=t.asset(data.key)
     token=secrets.token_urlsafe(32)
     with t.lock:
         if len(t.shares)>=100: raise Problem("Revoke existing links first.")
         t.shares[token]=(item.id,min(item.expires,time.time()+60*data.minutes),data.once,
-                         hashlib.sha256(data.password.encode()).digest(),0)
+                         access.browser(request.headers))
     return {"token":token}
 
 @router.post("/revoke")
-def revoke():
-    t.shares.clear()
+def revoke(request:Request):
+    key=access.browser(request.headers)
+    with t.lock:
+        if key:
+            for token,share in list(t.shares.items()):
+                if key==share[3]: t.shares.pop(token,None)
     return {"ok":True}
 
 @router.post("/qr")
 def qr(text:list[str]):
-    import segno
     if len(text)!=1 or len(text[0])>500: raise Problem("Invalid link.")
+    import segno
     out=io.BytesIO()
     segno.make(text[0]).save(out,kind="png",scale=5)
     return Response(out.getvalue(),media_type="image/png")
@@ -144,19 +151,14 @@ async def redeem(request:Request):
     if not n.isdigit() or int(n)>2048: raise HTTPException(413)
     data=parse_qs((await request.body()).decode(errors="replace"))
     token=data.get("token",[""])[0]
-    password=data.get("password",[""])[0]
     with t.lock:
         info=t.shares.get(token)
         if not info or info[1]<=time.time(): raise HTTPException(410,"Expired link.")
-        if not hmac.compare_digest(info[3],hashlib.sha256(password.encode()).digest()):
-            if info[4]>=4: t.shares.pop(token,None)
-            else: t.shares[token]=(*info[:4],info[4]+1)
-            raise HTTPException(403,"Wrong password.")
         if info[2]: t.shares.pop(token,None)
         return fetch(info[0],False)
 
 def install(app,media,torrents=None,torrent_root=None):
-    app.add_middleware(access.Owner)
+    app.add_middleware(access.Public)
     app.include_router(router)
 
     @app.exception_handler(Problem)
@@ -168,7 +170,7 @@ def install(app,media,torrents=None,torrent_root=None):
         return HTMLResponse("""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
         <body style="background:#101929;color:white;font:18px system-ui;padding:10%"><h1>TorrentFlow</h1>
         <form method="post" action="/studio/redeem"><input type="hidden" id="token" name="token">
-        <label>Link password if required <input type="password" name="password"></label>
+
         <button>Download shared file</button></form>
         <script>document.getElementById('token').value=location.hash.slice(1)</script></body>""",
         headers={"Referrer-Policy":"no-referrer","Cache-Control":"no-store"})

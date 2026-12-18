@@ -100,15 +100,12 @@ MAX_CONNECTIONS = int(os.getenv("MAX_CONNECTIONS", "1000"))  # Seedbox-level con
 LISTEN_PORT_START = int(os.getenv("LISTEN_PORT_START", "6881"))
 LISTEN_PORT_END = int(os.getenv("LISTEN_PORT_END", "6889"))
 DHT_ENABLED = os.getenv("DHT_ENABLED", "true").lower() == "true"
-REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "false").lower() == "true"
-API_KEY = os.getenv("API_KEY", "")
 
 # -----------------------
 # Models
 # -----------------------
 class TorrentAddRequest(BaseModel):
     url: str = Field(..., description="Magnet link, torrent URL, or info hash")
-    save_path: Optional[str] = Field(None, description="Custom save path")
     sequential: bool = Field(False, description="Download sequentially")
     
     # Backwards compatibility
@@ -1672,7 +1669,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -1737,96 +1734,6 @@ async def health_check():
         "storage": storage_info
     }
 
-@app.post("/admin/clean")
-async def admin_clean(api_key: str = ""):
-    """Manually trigger the deployment cleanup process"""
-    if REQUIRE_AUTH and api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API Key")
-    elif not REQUIRE_AUTH and API_KEY and api_key != API_KEY:
-        # If API_KEY is set but REQUIRE_AUTH is false, still require it for admin
-        raise HTTPException(status_code=401, detail="Invalid API Key")
-
-    try:
-        import cleanup
-        result = cleanup.run_cleanup()
-        return {"success": True, "message": "Cleanup complete", "details": result}
-    except Exception as e:
-        logger.error(f"Manual cleanup failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-def _get_dir_size_mb(path: Path) -> float:
-    """Recursively calculate directory size in MB safely"""
-    total = 0
-    if not path.exists():
-        return 0.0
-    try:
-        for f in path.rglob('*'):
-            if f.is_file() and not f.is_symlink():
-                total += f.stat().st_size
-    except Exception as e:
-        logger.warning(f"Error reading size of {path}: {e}")
-    return round(total / (1024 * 1024), 2)
-
-@app.get("/admin/disk-usage")
-async def admin_disk_usage(api_key: str = ""):
-    """Diagnostic endpoint to track down exactly what is consuming space"""
-    if REQUIRE_AUTH and api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API Key")
-    elif not REQUIRE_AUTH and API_KEY and api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API Key")
-
-    directories_to_check = {
-        "DOWNLOAD_DIR": DOWNLOAD_DIR,
-        "TORRENT_DIR": TORRENT_DIR,
-        "TEMP_DIR": TEMP_DIR,
-        "STATE_DIR": STATE_DIR,
-        "SYSTEM_TMP": Path("/tmp"),
-        "VAR_TMP": Path("/var/tmp"),
-        "PIP_CACHE": Path("/root/.cache"),
-        "APT_CACHE": Path("/var/cache/apt"),
-        "APP_DIR": Path("/app"),
-    }
-
-    breakdown = {}
-    total_tracked_mb = 0.0
-
-    for name, path in directories_to_check.items():
-        if path.exists():
-            size_mb = _get_dir_size_mb(path)
-            breakdown[name] = {
-                "path": str(path.absolute()),
-                "size_mb": size_mb
-            }
-            total_tracked_mb += size_mb
-        else:
-            breakdown[name] = {
-                "path": str(path.absolute()),
-                "size_mb": 0.0,
-                "note": "Directory does not exist"
-            }
-            
-    # Include base storage metrics for context
-    import shutil
-    try:
-        disk_usage = shutil.disk_usage(DOWNLOAD_DIR)
-        system_total = round(disk_usage.total / (1024**2), 2)
-        system_used = round(disk_usage.used / (1024**2), 2)
-        system_free = round(disk_usage.free / (1024**2), 2)
-    except OSError:
-        system_total = system_used = system_free = 0.0
-
-    return {
-        "success": True,
-        "system_storage_mb": {
-            "total": system_total,
-            "used": system_used,
-            "free": system_free,
-        },
-        "tracked_total_mb": round(total_tracked_mb, 2),
-        "untracked_mb": round(system_used - total_tracked_mb, 2) if system_used > total_tracked_mb else 0.0,
-        "breakdown": breakdown
-    }
-
 @app.post("/api/download", response_model=dict)
 async def add_torrent_download(request: TorrentAddRequest):
     """
@@ -1843,7 +1750,7 @@ async def add_torrent_download(request: TorrentAddRequest):
         
         torrent_id = await torrent_manager.add_from_url(
             url,
-            request.save_path,
+            None,  # Public requests always use the existing per-job directory.
             request.sequential
         )
         return {
@@ -1859,7 +1766,6 @@ async def add_torrent_download(request: TorrentAddRequest):
 @app.post("/api/upload-torrent", response_model=dict)
 async def upload_torrent_file(
     file: UploadFile = File(...),
-    save_path: Optional[str] = None,
     sequential: bool = False
 ):
     """Upload and add .torrent file"""
@@ -1868,7 +1774,7 @@ async def upload_torrent_file(
     
     try:
         torrent_data = await file.read()
-        torrent_id = torrent_manager.add_torrent_file(torrent_data, save_path, sequential)
+        torrent_id = torrent_manager.add_torrent_file(torrent_data, None, sequential)
         return {
             "success": True,
             "torrent_id": torrent_id,
@@ -2010,12 +1916,8 @@ async def list_torrent_files(torrent_id: str):
 # Streaming & Downloading
 # -----------------------
 
-async def _stream_file_helper(request: Request, id: str, file_index: int, api_key: str, as_attachment: bool = False):
+async def _stream_file_helper(request: Request, id: str, file_index: int, as_attachment: bool = False):
     """Helper for streaming and direct downloading files with Range support"""
-    if REQUIRE_AUTH and api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API Key")
-    elif not REQUIRE_AUTH and API_KEY and api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API Key")
         
     try:
         files, _ = torrent_manager.get_torrent_files(id)
@@ -2124,25 +2026,19 @@ async def _stream_file_helper(request: Request, id: str, file_index: int, api_ke
     )
 
 @app.api_route("/api/torrents/{id}/stream/{file_index}", methods=["GET", "HEAD"])
-async def stream_file(request: Request, id: str, file_index: int, api_key: str = ""):
+async def stream_file(request: Request, id: str, file_index: int):
     """Stream media file directly with Range support"""
     from studio.playback import play
-    if (REQUIRE_AUTH or API_KEY) and api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API Key")
     return await play(request, torrent_manager, id, file_index, DOWNLOAD_DIR)
 
 @app.get("/api/torrents/{id}/download/{file_index}")
-async def download_file(request: Request, id: str, file_index: int, api_key: str = ""):
+async def download_file(request: Request, id: str, file_index: int):
     """Download file directly"""
-    return await _stream_file_helper(request, id, file_index, api_key, as_attachment=True)
+    return await _stream_file_helper(request, id, file_index, as_attachment=True)
 
 @app.get("/api/torrents/{id}/subtitle/{file_index}")
-async def subtitle_file(id: str, file_index: int, api_key: str = ""):
+async def subtitle_file(id: str, file_index: int):
     """Serve subtitle, converting SRT to VTT on the fly for HTML5 compatibility"""
-    if REQUIRE_AUTH and api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API Key")
-    elif not REQUIRE_AUTH and API_KEY and api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API Key")
         
     try:
         files, _ = torrent_manager.get_torrent_files(id)
