@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel,Field
 from . import transfers as t,tools,access
 from .playback import MIME
+from .catalog import Catalog
 from .transfers import Job, Problem
 
 router=APIRouter(prefix="/studio")
@@ -71,14 +72,21 @@ async def upload(request:Request):
             t.jobs.pop(j.id,None)
 
 @router.post("/tool")
-def tool(data:Task):
-    first=t.asset(data.keys[0])
+def tool(data:Task, request:Request):
+    resolve = t.asset if data.op in ("archive", "zip") else request.app.state.catalog.resolve
+    first = resolve(data.keys[0])
+    if data.op in ("join", "embed"):
+        if len(data.keys) != 2 or data.keys[0] == data.keys[1]:
+            raise Problem("Select two different files.")
+        resolve(data.keys[1])
+    elif data.op != "zip":
+        data.keys = data.keys[:1]
     if data.op=="archive":
         if os.getenv("TF_PUBLIC_CLOUD")!="1": raise Problem("Public archive access is disabled.")
         return t.add(Job(first.name,"Archive",lambda j:tools.archive(j,first.id)))
     if data.op not in tools.types: raise Problem("Unknown tool.")
     name=t.clean(Path(first.name).stem[:32])[:32]+"-"+data.op+"."+tools.types[data.op]
-    return t.add(Job(name,"Tool",lambda j:tools.tool(j,data.keys,data.op,data.start,data.seconds)))
+    return t.add(Job(name,"Tool",lambda j:tools.tool(j,data.keys,data.op,data.start,data.seconds,resolve)))
 
 @router.post("/translate")
 def translation(lines:list[str]):
@@ -158,6 +166,27 @@ async def redeem(request:Request):
         return fetch(info[0],False)
 
 def install(app,media,torrents=None,torrent_root=None):
+    catalog = app.state.catalog = Catalog(media, torrents, torrent_root)
+
+    @app.get("/studio/sources")
+    def sources():
+        return list(catalog.list())
+
+    @app.get("/studio/source/{ref}")
+    def source_file(ref:str):
+        if ":" not in ref:
+            raise Problem("Choose a completed download.")
+        item = catalog.resolve(ref)
+        ext = item.file.suffix.lower()[1:]
+        mime = MIME.get(ext)
+        if ext in ("srt", "vtt") and item.size <= 4194304:
+            mime = "text/plain"
+        if not mime:
+            raise Problem("Unsupported playback file or captions larger than 4 MB.")
+        return FileResponse(item.file, media_type=mime, headers={
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'none'; sandbox"})
+
     app.add_middleware(access.Public)
     app.include_router(router)
 

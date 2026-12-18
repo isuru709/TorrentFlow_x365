@@ -7,7 +7,7 @@ class Element{
   append(...x){this.children.push(...x)}
   add(x){this.append(x)}
   replaceChildren(...x){this.children=x}
-  setAttribute(){}
+  setAttribute(k,v){this[k]=v}
   pause(){}
   getContext(){return {clearRect(){},fillRect(){}}}
 }
@@ -21,9 +21,11 @@ for(const [,tag,attrs] of html.matchAll(/<([a-z0-9]+)(\s[^>]*?)?>/gi)){
 }
 const calls=[],document={body:new Element("body"),getElementById:id=>{if(!nodes[id])throw Error("Missing "+id);return nodes[id]},
 querySelectorAll:s=>s==="[data-page]"?pages:buttons,addEventListener(){},createElement:tag=>new Element(tag)};
-const context=vm.createContext({document,window:{scrollTo(){}},console,localStorage:{},URL,
-Option:class{},formatBytes:x=>x,formatETA:x=>x,showNotification:message=>assert.fail(message),setTimeout(){},
-fetch:async path=>{calls.push(path);return {ok:true,json:async()=>path==="/health"?{}:path==="/studio/status"?{jobs:[],limit:50}:[]}}});
+const media={matches:false,addEventListener(key,fn){this.changed=fn}};
+const fixture=[{id:"torrent:test:1",name:"movie.mkv",kind:"torrent"},{id:"media:test:2",name:"clip.mp3",kind:"media"},{id:"torrent:test:3",name:"sub.srt",kind:"torrent"}];
+const context=vm.createContext({document,window:{scrollTo(){},matchMedia:()=>media},console,tfStorage:{},URL,
+Option:class{constructor(label,value){this.label=label;this.value=value}},formatBytes:x=>x,formatETA:x=>x,showNotification:message=>assert.fail(message),setTimeout(){},
+fetch:async path=>{calls.push(path);return {ok:true,json:async()=>path==="/studio/sources"?fixture:path==="/health"?{}:path==="/studio/status"?{jobs:[],limit:50}:[]}}});
 for(const f of ["subtitles","studio"])vm.runInContext(fs.readFileSync("web/"+f+".js","utf8"),context);
 const sub=vm.runInContext("CaptionStudio",context);
 const cues=sub.parse("1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:10,000 --> 00:00:11,000\nසිංහල 🎬\n\n3\n00:00:20,000 --> 00:00:22,000\nEnd\n");
@@ -31,8 +33,36 @@ assert.equal(sub.align(cues,[3,12,22],1),2000);
 assert.match(sub.build(cues,1,2,"en","vtt"),/00:00:03.000/);
 assert.equal(sub.parse(sub.build(cues,1,0,"en","srt"))[1].text,"සිංහල 🎬");
 (async()=>{
+  const toggle=nodes["tf-toggle"];
+  assert.equal(toggle["aria-expanded"],"true");
+  await toggle.handlers.click({});
+  assert.equal(toggle["aria-expanded"],"false");
+  await toggle.handlers.click({});
+  media.matches=true;media.changed();
+  await toggle.handlers.click({});
+  assert.equal(nodes["tf-shade"].hidden,false);
+  await nodes["tf-shade"].handlers.click({});
+  assert.equal(toggle["aria-expanded"],"false");
+  await toggle.handlers.click({});
+  await buttons[1].handlers.click({});
+  assert.equal(toggle["aria-expanded"],"false");
+  media.matches=false;media.changed();
+  assert.equal(toggle["aria-expanded"],"true");
+  nodes["studio-format"].selectedIndex=5;
+  context.window.studio.setMedia("https://vt.tiktok.com/ZSGQxAhdD/");
+  assert.equal(nodes["studio-format"].selectedIndex,0);
   assert.equal(buttons.length,10);
   for(const b of buttons){await b.handlers.click({});assert(!b.disabled)}
-  assert(calls.includes("/studio/status"));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert(calls.includes("/studio/status")&&calls.includes("/studio/sources"));
+  const task=nodes["tf-op"];
+  task.value="embed";await task.handlers.change({});
+  assert.equal(nodes["tf-second"].children[0].value,"torrent:test:3");
+  assert.equal(nodes["tf-first"].children[0].value,"torrent:test:1");
+  assert.equal(nodes["tf-video-list"].children.length,2);
+  assert.equal(nodes["tf-sub-list"].children.length,1);
+  task.value="mp3";await task.handlers.change({});
+  assert(nodes["tf-extra"].hidden);
+  assert.equal(nodes["tf-first"].children.length,2);
   console.log("10 sidebar destinations and subtitle operations passed.");
 })().catch(e=>{console.error(e);process.exitCode=1});

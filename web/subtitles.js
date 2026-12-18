@@ -50,7 +50,7 @@ const CaptionStudio = (() => {
     if(!used || !best || best[1]<6) throw Error("No reliable match within 25 seconds.");
     return best[0]*100;
   }
-  function mount({g,on,api,download,upload,refresh}) {
+  function mount({g,on,api,path,download,upload,refresh}) {
     let cues=[],track,anchor;
     const video=g("video"), value=id=>g(id).value;
     function exportText(ext){
@@ -78,7 +78,7 @@ const CaptionStudio = (() => {
       select();reset();
     }
     on("sub",async()=>{const f=g("sub").files[0];if(f)load(await f.text())},"change");
-    on("load-sub",async()=>load(await api("/studio/file/"+value("sub-list"),null,"text")));
+    on("load-sub",async()=>load(await api(path(value("sub-list")),null,"text")));
     on("cue",select,"change");
     for(const key of ["offset","scale","language"]) on(key,render,"change");
     for(const sign of [-1,1])on(sign<0?"minus":"plus",()=>{g("offset").value=+value("offset")+sign*100;render()});

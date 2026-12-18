@@ -4,11 +4,21 @@
 
 const API_BASE = window.location.origin;
 // A random browser marker protects edit actions without requiring a login.
+const tfStorage = (() => {
+  try {
+    const store = window.localStorage;
+    store.setItem("tf-storage-test","1");
+    store.removeItem("tf-storage-test");
+    return store;
+  } catch {
+    return {getItem(k){return this[k]},setItem(k,v){this[k]=v},removeItem(k){delete this[k]}};
+  }
+})();
 function editMarker() {
-  let key = localStorage.getItem("tf-edit-v1");
+  let key = tfStorage.getItem("tf-edit-v1");
   if (!key) {
     key = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
-    localStorage.setItem("tf-edit-v1",key);
+    tfStorage.setItem("tf-edit-v1",key);
   }
   return key;
 }
@@ -1105,7 +1115,7 @@ function switchTab(tab) { window.studio.go(tab); }
 async function pasteMediaUrl() {
   try {
     const text = await navigator.clipboard.readText();
-    document.getElementById("media-url-input").value = text;
+    window.studio.setMedia(text);
   } catch (err) {
     showNotification("Failed to read clipboard", "error");
   }
@@ -1157,7 +1167,7 @@ async function startMediaDownload(
     if (res.ok) {
       showNotification("Download started", "success");
       document.getElementById("media-probe-result").style.display = "none";
-      document.getElementById("media-url-input").value = "";
+      if (document.getElementById("media-url-input").value.trim() === url) window.studio.setMedia("");
       setTimeout(loadMediaJobs, 100);
     } else {
       throw new Error(data.detail || "Failed to start download");

@@ -167,7 +167,7 @@ class MediaManager:
             result = await asyncio.to_thread(YtDlpSource.probe, url, cookie_path)
             return result
         except Exception as e:
-            message = YtDlpSource._friendly_error(e)
+            message = YtDlpSource._friendly_error(e, url)
             logger.warning("Media probe failed: %s", message)
             raise HTTPException(status_code=400, detail=message) from None
 

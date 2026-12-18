@@ -30,13 +30,38 @@ window.studio=(()=>{
     return r[type]();
   }
   let page="home",data={jobs:[]},last={},selected=new Set(),samples=[],changed="",progress=0;
-  const movie=g("video"), path=id=>"/studio/file/"+id;
+  const movie=g("video"), path=id=>(id.includes(":")?"/studio/source/":"/studio/file/")+encodeURIComponent(id);
+  const narrow=window.matchMedia?.("(max-width:950px)")||{matches:false};
+  let expanded=false;
+  function menu(open){
+    expanded=open;
+    g("toggle").setAttribute("aria-expanded",String(open));
+    g("toggle").textContent=open?"✕ Close menu":"☰ Menu";
+    g("nav").classList.toggle("open",open);
+    g("nav").inert=!open;
+    g("shade").hidden=!(open&&narrow.matches);
+    document.body.classList.toggle("tf-folded",!open&&!narrow.matches);
+    document.body.classList.toggle("tf-drawer",open&&narrow.matches);
+  }
+  menu(!narrow.matches);
+  narrow.addEventListener?.("change",()=>menu(!narrow.matches));
+  let downloaded=[],checked=0,sequence=0;
+  async function sources(){
+    const ticket=++sequence;
+    checked=Date.now();
+    try{
+      const list=await api("/studio/sources");
+      if(ticket===sequence){downloaded=list;render()}
+    }catch(e){if(ticket===sequence){downloaded=[];render();fail(e)}}
+  }
+  const usesFiles=()=>["tools","player","subs"].includes(page);
   function go(tab){
     page=tab;changed="";
     document.querySelectorAll("[data-page]").forEach(p=>p.hidden=!p.dataset.page.split(" ").includes(tab));
     document.querySelectorAll("[data-tab]").forEach(btn=>btn.classList.toggle("on",btn.dataset.tab===tab));
     for(const id of ["torrent","media"])$("view-"+id).style.display=tab===id?"block":"none";
-    g("nav").classList.remove("open");g("toggle").setAttribute("aria-expanded","false");
+    if(narrow.matches&&expanded){menu(false);g("toggle").focus?.()}
+    if(usesFiles())sources();
     g("player-title").textContent=tab==="subs"?"Subtitle studio":"Stream player";
     if(!["player","subs"].includes(tab)){
       movie.pause();g("embed").replaceChildren();movie.hidden=false;g("controls").hidden=false;
@@ -46,8 +71,13 @@ window.studio=(()=>{
     render();window.scrollTo(0,0);
   }
   document.querySelectorAll("[data-tab],[data-go]").forEach(b=>listen(b,()=>go(b.dataset.tab||b.dataset.go)));
-  on("toggle",()=>g("toggle").setAttribute("aria-expanded",String(g("nav").classList.toggle("open"))));
-  document.addEventListener("keydown",e=>{if(e.key==="Escape"){g("nav").classList.remove("open");g("toggle").setAttribute("aria-expanded","false")}});
+  on("toggle",()=>menu(!expanded));
+  on("shade",()=>{menu(false);g("toggle").focus?.()});
+  document.addEventListener("keydown",e=>{
+    if(e.key==="Escape"&&expanded&&!g("dialog").open&&(narrow.matches||g("nav").contains?.(e.target))){
+      menu(false);g("toggle").focus?.();
+    }
+  });
   function http(s,secure=false){
     const u=new URL(s);
     if(u.username||u.password||!["https:",...(secure?[]:["http:"])].includes(u.protocol))throw Error("Enter a valid public "+(secure?"HTTPS":"HTTP or HTTPS")+" link.");
@@ -63,7 +93,7 @@ window.studio=(()=>{
     const choices={
       direct:button("Fetch file",()=>{g("links").value=s;go("direct")}),
       play:button("Watch",()=>{g("url").value=s;go("player");return openUrl()}),
-      media:button("Media downloader",()=>{$("media-url-input").value=s;go("media")}),
+      media:button("Media downloader",()=>{setMedia(s);go("media")}),
       sub:button("Get subtitles",()=>{g("links").value=s;go("direct")})
     };
     const first=["srt","vtt","ass"].includes(ext)?"sub":/^(mp4|mov|mp3|m3u8|mpd|webm|ogg|wav)$/.test(ext)?"play":
@@ -102,7 +132,16 @@ window.studio=(()=>{
     await api("/studio/tool",{keys,op,start:+val("start"),seconds:+val("seconds")});
     await refresh();
   }
-  on("run",()=>task([val("first"),val("second")],val("op")));
+  on("op",render,"change");
+  on("first",render,"change");
+  on("run",()=>{
+    const keys=[val("first")];
+    if(["join","embed"].includes(val("op"))){
+      if(!val("second"))throw Error("Choose a compatible second file.");
+      keys.push(val("second"));
+    }
+    return task(keys,val("op"));
+  });
   on("zip",()=>task([...selected],"zip"));
   on("delete",async()=>{
     if(selected.size&&confirm("Delete "+selected.size+" selected studio files?")){
@@ -189,17 +228,33 @@ window.studio=(()=>{
     const hash=arr.map(j=>j.id).join(",");
     if(select.dataset.hash===hash)return;
     select.dataset.hash=hash;
-    select.replaceChildren(...arr.map(j=>new Option(j.name+" · "+j.id.slice(0,4),j.id)));
+    select.replaceChildren(...arr.map(j=>new Option("["+(j.kind||"Studio")+"] "+j.name+" · "+formatBytes(j.size)+" · "+j.id.slice(-6),j.id)));
+    select.disabled=!arr.length;
+    if(!arr.length)select.add(new Option("No compatible files yet",""));
     if(arr.some(j=>j.id===old))select.value=old;
   }
   function render(){
     if(!data.limit)return;
     const jobs=data.jobs,ready=jobs.filter(j=>j.state==="ready");
     for(const key of selected)if(!ready.some(j=>j.id===key))selected.delete(key);
-    for(const id of ["first","second"])populate(id,ready);
-    populate("sub-list",ready.filter(j=>/\.(vtt|srt)$/i.test(j.name)));
+    const all=[...ready,...downloaded],op=val("op");
+    const video=j=>/\.(mp4|m4v|mkv|avi|webm|mov)$/i.test(j.name);
+    const audio=j=>/\.(mp3|wav|ogg|opus|m4a|aac|flac|mka)$/i.test(j.name);
+    const sub=j=>/\.(vtt|srt|ass)$/i.test(j.name);
+    const av=j=>video(j)||audio(j);
+    const visual=j=>video(j)||/\.gif$/i.test(j.name);
+    let compatible=video;
+    if(op==="inspect")compatible=j=>visual(j)||audio(j)||sub(j);
+    else if(["srt","vtt","ass","txt"].includes(op))compatible=j=>sub(j)||video(j);
+    else if(["mp3","aac","flac","wav","opus","speech","trim","remux"].includes(op))compatible=av;
+    else if(["mp4","compress","thumb","gif"].includes(op))compatible=visual;
+    populate("first",all.filter(compatible));
+    g("extra").hidden=!["join","embed"].includes(op);
+    g("extra-label").textContent=op==="join"?"Audio source":"Subtitle file";
+    populate("second",all.filter(j=>j.id!==val("first")&&(op==="join"?av(j):op==="embed"&&sub(j))));
+    populate("sub-list",all.filter(j=>/\.(vtt|srt)$/i.test(j.name)));
     populate("speech-list",ready.filter(j=>j.name.endsWith("-speech.json")));
-    populate("video-list",ready.filter(j=>/\.(mp4|m4v|mkv|avi|webm|mov|mp3|wav|ogg|opus|m4a|aac|flac)$/i.test(j.name)));
+    populate("video-list",all.filter(j=>av(j)&&!j.name.toLowerCase().endsWith(".mka")));
     const list=(id,arr)=>g(id).replaceChildren(...(arr.length?arr.map(j=>card(j,id==="files")):[el("p","No matching files or jobs yet.")]));
     if(page==="home"){
       const stats=[["Active torrents",data.health?.active_torrents??0],["Media jobs",data.health?.active_media_jobs??0],
@@ -231,9 +286,10 @@ window.studio=(()=>{
   async function refresh(){
     const [next,health]=await Promise.all([api("/studio/status"),api("/health")]);
     data={...next,health};
+    if(usesFiles()&&Date.now()-checked>15000)sources();
     for(const j of data.jobs){
       if(last[j.id]&&last[j.id]!==j.state&&["ready","failed","archived"].includes(j.state)){
-        if(localStorage.tfNotify==="1"&&window.Notification?.permission==="granted")new Notification(j.name,{body:j.state});
+        if(tfStorage.tfNotify==="1"&&window.Notification?.permission==="granted")new Notification(j.name,{body:j.state});
         showNotification(j.name+" · "+j.state,j.state==="failed"?"error":"success");
       }
       last[j.id]=j.state;
@@ -262,45 +318,57 @@ window.studio=(()=>{
   });
   on("notify",async()=>{
     if(!window.Notification)throw Error("Notifications unavailable.");
-    localStorage.tfNotify=localStorage.tfNotify==="1"?"0":(await Notification.requestPermission())==="granted"?"1":"0";
-    g("notify").textContent=localStorage.tfNotify==="1"?"Disable notifications":"Enable notifications";
+    tfStorage.tfNotify=tfStorage.tfNotify==="1"?"0":(await Notification.requestPermission())==="granted"?"1":"0";
+    g("notify").textContent=tfStorage.tfNotify==="1"?"Disable notifications":"Enable notifications";
   });
-  if(localStorage.tfNotify==="1")g("notify").textContent="Disable notifications";
+  if(tfStorage.tfNotify==="1")g("notify").textContent="Disable notifications";
   const mediaURL=()=>$("media-url-input").value.trim();
+  function setMedia(url){
+    $("media-url-input").value=url;
+    resetFormats();
+    $("studio-format").value="";
+  }
+  function resetFormats(){
+    const list=$("studio-format");
+    if(list.selectedIndex>=4)list.selectedIndex=0;
+    list.length=4;g("info").textContent="";
+  }
   on("probe",async()=>{
+    const url=mediaURL();
     g("info").textContent="Checking…";
     try{
-      const info=await api("/api/media/probe",{url:mediaURL()});
+      const info=await api("/api/media/probe",{url});
+      if(url!==mediaURL())return;
       g("info").textContent=info.title+"\nCaption languages: "+(info.subtitles.join(", ")||"none listed");
       const list=$("studio-format");list.length=4;
       for(const f of info.formats){
         if(!/^[a-zA-Z0-9_.-]+$/.test(f.format_id))continue;
         list.add(new Option(f.resolution+" · "+f.ext+" · "+f.format_id,f.format_id+(f.acodec==="none"&&f.vcodec!=="none"?"+bestaudio":"")));
       }
-    }catch(e){g("info").textContent=e.message}
+    }catch(e){if(url===mediaURL())g("info").textContent=e.message}
   });
-  $("media-url-input").addEventListener("input",()=>{$("studio-format").length=4;g("info").textContent=""});
+  $("media-url-input").addEventListener("input",resetFormats);
   on("captions",async()=>{
     await api("/studio/captions",{url:mediaURL(),lang:val("lang"),auto:g("generated").checked});
     await refresh();go("tools");
   });
   let adaptive, localURL, a=null,b=null,lastTap=0,cleanup=()=>{},generation=0;
-  g("resume").checked=localStorage.tfResume!=="off";
-  on("resume",()=>localStorage.tfResume=g("resume").checked?"on":"off","change");
-  on("forget",()=>{for(const key of Object.keys(localStorage))if(key.startsWith("tfPos:"))localStorage.removeItem(key)});
+  g("resume").checked=tfStorage.tfResume!=="off";
+  on("resume",()=>tfStorage.tfResume=g("resume").checked?"on":"off","change");
+  on("forget",()=>{for(const key of Object.keys(tfStorage))if(key.startsWith("tfPos:"))tfStorage.removeItem(key)});
   function memory(v,id,signal){
     let lastSaved=0;
     const key="tfPos:"+id;
     v.addEventListener("loadedmetadata",()=>{
-      const pos=Number(localStorage.getItem(key));
+      const pos=Number(tfStorage.getItem(key));
       if(g("resume").checked&&pos>5&&pos<v.duration-5)v.currentTime=pos;
     },{once:true,signal});
     v.addEventListener("timeupdate",()=>{
       if(g("resume").checked&&Date.now()-lastSaved>3000&&v.currentTime>1){
-        lastSaved=Date.now();localStorage.setItem(key,String(v.currentTime));
+        lastSaved=Date.now();tfStorage.setItem(key,String(v.currentTime));
       }
     },{signal});
-    v.addEventListener("ended",()=>localStorage.removeItem(key),{signal});
+    v.addEventListener("ended",()=>tfStorage.removeItem(key),{signal});
   }
   function watch(v,url){
     cleanup();
@@ -381,7 +449,7 @@ window.studio=(()=>{
     await load(u.href,Array.from(new Uint8Array(hash)).join("-"),id&&/^[\w-]{11}$/.test(id)?id:"");
   }
   function playFile(id){
-    if(!id)throw Error("Choose a studio file.");
+    if(!id)throw Error("Choose a playable file.");
     go("player");return load(path(id)+"?inline=true",id);
   }
   on("open",openUrl);
@@ -414,13 +482,13 @@ window.studio=(()=>{
     if(e.code==="Space"){e.preventDefault();if(movie.paused)movie.play().catch(fail);else movie.pause()}
     if(e.code==="ArrowRight"||e.code==="ArrowLeft")seek(e.code==="ArrowRight"?10:-10);
   });
-  CaptionStudio.mount({g,on,api,download,upload,refresh});
+  CaptionStudio.mount({g,on,api,path,download,upload,refresh});
   go("home");
   (async function poll(){
     try{await refresh()}catch(e){if(!data.limit)g("recent").textContent="Waiting for studio connection…"}
     setTimeout(poll,document.hidden?12000:3000);
   })();
-  return {go,watch,release:()=>cleanup(),async importMedia(id,index,fromTorrent){
+  return {go,watch,setMedia,release:()=>cleanup(),async importMedia(id,index,fromTorrent){
     try{await api((fromTorrent?"/studio/copy-completed/":"/studio/import/")+id+"/"+index,{});document.querySelector(".file-picker-backdrop")?.remove();go("tools");await refresh()}catch(e){fail(e)}
   }};
 })();

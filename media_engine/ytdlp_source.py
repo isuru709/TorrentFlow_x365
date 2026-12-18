@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional, List
 
 import yt_dlp
+from . import tiktok_links
 
 from .models import MediaJob, ProbeResult, FormatInfo
 from .progress import ProgressHook
@@ -56,9 +57,20 @@ class YtDlpSource:
 
 
     @staticmethod
-    def _friendly_error(error: Exception) -> str:
+    def _friendly_error(error: Exception, url="") -> str:
 
         message = str(error).lower()
+        if "tiktok" in message or "tiktok.com/" in url.lower():
+            if "429" in message or "rate limit" in message:
+                return "TikTok is rate limiting this server. Wait before retrying."
+            if any(x in message for x in ("private", "login", "sign in", "401", "captcha", "not a bot")):
+                return "TikTok requires verification or a login. This public server uses anonymous access."
+            if "403" in message:
+                return "TikTok denied this server access (403). Check the video in your browser."
+            if "unavailable" in message or "removed" in message:
+                return "TikTok reports this video is unavailable. Check that it is still public."
+            if any(x in message for x in ("unsupported url", "extract", "webpage", "redirect", "no video formats")):
+                return "TikTok did not return playable video details. Open the link and paste the full @user/video URL."
 
         if (
             "sign in to confirm" in message
@@ -140,7 +152,8 @@ class YtDlpSource:
             ydl_opts, cookie_path
         ), yt_dlp.YoutubeDL(ydl_opts) as ydl:
 
-            info = ydl.extract_info(url, download=False)
+            target, _ = tiktok_links.prepare(url)
+            info = ydl.extract_info(target, download=False)
 
             is_playlist = 'entries' in info
 
@@ -153,14 +166,14 @@ class YtDlpSource:
             # Return playlist information.
             if is_playlist:
                 return ProbeResult(
-                    title=info.get('title', 'Playlist'),
+                    title=info.get('title') or 'Playlist',
                     duration=None,
                     thumbnail=None,
-                    uploader=info.get('uploader', 'Unknown'),
+                    uploader=info.get('uploader') or 'Unknown',
                     formats=[],
                     subtitles=[],
                     url=url,
-                    extractor=info.get('extractor', 'unknown'),
+                    extractor=info.get('extractor') or 'unknown',
                     is_playlist=True,
                     playlist_count=playlist_count
                 )
@@ -179,8 +192,8 @@ class YtDlpSource:
 
                 formats.append(
                     FormatInfo(
-                        format_id=f.get('format_id', ''),
-                        ext=f.get('ext', ''),
+                        format_id=f.get('format_id') or '',
+                        ext=f.get('ext') or '',
                         resolution=(
                             f.get('format_note')
                             or f.get('resolution')
@@ -191,14 +204,14 @@ class YtDlpSource:
                             )
                         ),
                         fps=f.get('fps'),
-                        vcodec=f.get('vcodec', 'none'),
-                        acodec=f.get('acodec', 'none'),
+                        vcodec=f.get('vcodec') or 'none',
+                        acodec=f.get('acodec') or 'none',
                         filesize=(
                             f.get('filesize')
                             or f.get('filesize_approx')
                         ),
                         tbr=f.get('tbr'),
-                        format_note=f.get('format_note', '')
+                        format_note=f.get('format_note') or ''
                     )
                 )
 
@@ -207,18 +220,18 @@ class YtDlpSource:
                 formats[-1].is_default = True
 
             subs = list(
-                info.get('subtitles', {}).keys()
+                (info.get('subtitles') or {}).keys()
             )
 
             return ProbeResult(
-                title=info.get('title', 'Unknown Title'),
+                title=info.get('title') or 'Unknown Title',
                 duration=info.get('duration'),
                 thumbnail=info.get('thumbnail'),
-                uploader=info.get('uploader', 'Unknown'),
+                uploader=info.get('uploader') or 'Unknown',
                 formats=formats,
                 subtitles=subs,
                 url=url,
-                extractor=info.get('extractor', 'unknown'),
+                extractor=info.get('extractor') or 'unknown',
                 is_playlist=False,
                 playlist_count=0
             )
@@ -240,9 +253,10 @@ class YtDlpSource:
             self.save_dir.mkdir(parents=True, exist_ok=True)
             if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
                 raise OutputError("FFmpeg and FFprobe are required on the server.")
+            target, tiktok = tiktok_links.prepare(self.url)
             options = self._base_opts()
             options.update({
-                "format": self.format_id,
+                "format": tiktok_links.BEST if tiktok and self.format_id == DEFAULT_MEDIA_FORMAT else self.format_id,
                 "outtmpl": str(self.save_dir / "item-%(autonumber)05d.%(ext)s"),
                 "merge_output_format": "mp4/webm/mkv",
                 "noplaylist": not self.is_playlist,
@@ -260,7 +274,7 @@ class YtDlpSource:
             with CookieManager.apply_cookie_options(options, self.cookie_path), \
                     yt_dlp.YoutubeDL(options) as ydl:
                 ydl.add_post_processor(FinalPaths(ydl, outputs), when="after_move")
-                metadata = ydl.extract_info(self.url, download=True)
+                metadata = ydl.extract_info(target, download=True)
             self.progress_hook.status = "processing"
             if not outputs:
                 raise OutputError("No final media file found.")
@@ -291,7 +305,7 @@ class YtDlpSource:
             if self._cancel_flag:
                 self.progress_hook.status = "cancelled"
                 return
-            message = str(exc) if isinstance(exc, OutputError) else self._friendly_error(exc)
+            message = str(exc) if isinstance(exc, OutputError) else self._friendly_error(exc, self.url)
             logger.error("Media job %s: %s", self.job_id, message)
             self._error = self.progress_hook.error = message
             self.progress_hook.status = "error"

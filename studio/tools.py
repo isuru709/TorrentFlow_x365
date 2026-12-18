@@ -50,8 +50,8 @@ def combine(j,items):
                     out.write(block)
                     j.size+=len(block)
 
-def tool(j,keys,op,start,seconds):
-    items=[t.asset(k) for k in keys]
+def tool(j,keys,op,start,seconds,resolve=t.asset):
+    items=[resolve(k) for k in keys]
     if op=="zip": return combine(j,items)
     inp=source(items[0])
     if op=="inspect":
