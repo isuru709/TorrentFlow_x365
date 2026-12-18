@@ -188,7 +188,7 @@ def install(app,media,torrents=None,torrent_root=None):
         from .storage import media_paths
         paths = media_paths(job)
         if paths is None or paths[1]:
-            raise Problem("Partial files remain. Use Settings → Clean server on the original browser and domain.")
+            raise Problem("Partial files remain. Use Settings → Clean server in the browser profile that started this job.")
         if paths[0].exists():
             try:
                 paths[0].rmdir()

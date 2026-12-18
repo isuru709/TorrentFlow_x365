@@ -145,12 +145,12 @@ class WorkTests(unittest.TestCase):
         sub.finish()
         t.jobs.update({source.id:source,sub.id:sub})
         try:
-            for op in ["inspect","mp3","aac","flac","wav","opus","mp4","compress","remux","trim","mute","thumb","gif","join","embed","vtt","txt","ass","zip"]:
+            for op in ["inspect","mp3","aac","flac","wav","opus","mp4","compress","remux","trim","mute","thumb","gif","join","embed","srt","vtt","txt","ass","zip"]:
                 with self.subTest(op=op):
                     j=t.Job("out."+tools.types[op],"Tool")
                     keys=[source.id,sub.id]
                     if op=="join": keys[1]=source.id
-                    if op in ("vtt","txt","ass"): keys=[sub.id]
+                    if op in ("srt","vtt","txt","ass"): keys=[sub.id]
                     tools.tool(j,keys,op,0,.7)
                     j.finish()
                     self.assertGreater(j.size,0)

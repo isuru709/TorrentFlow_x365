@@ -3,7 +3,28 @@ import hashlib
 import json
 import re
 from starlette.datastructures import Headers
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, RedirectResponse
+from starlette.requests import Request
+
+HEROKU_HOST = "isuru-09b54b4a431f.herokuapp.com"
+WORKSPACE = "https://uni.isuruhub.us"
+
+
+def workspace_entry(scope):
+    # Only browser entry pages move. WebSockets and data clients stay put.
+    if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
+        return None
+    path = scope["path"]
+    if path not in ("/", "/index.html", "/s", "/s/"):
+        return None
+    if Request(scope).url.hostname != HEROKU_HOST:
+        return None
+    target = WORKSPACE + ("/s" if path.rstrip("/") == "/s" else "/")
+    query = scope.get("query_string", b"").decode("latin-1")
+    if query:
+        target += "?" + query.replace("#", "%23")
+    return RedirectResponse(target, status_code=307, headers={"Cache-Control":"no-store"})
+
 
 created={}
 start={
@@ -21,6 +42,9 @@ class Public:
         self.app=app
 
     async def __call__(self,scope,receive,send):
+        entry = workspace_entry(scope)
+        if entry is not None:
+            return await entry(scope, receive, send)
         if scope["type"]!="http" or scope["method"] not in ("POST","DELETE"):
             return await self.app(scope,receive,send)
         path=scope["path"].rstrip("/")

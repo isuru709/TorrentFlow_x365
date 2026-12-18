@@ -823,7 +823,7 @@ async function deleteTorrent(id, jobType = "torrent", state = "") {
       const response = await publicFetch(endpoint, {method: dismiss ? "POST" : "DELETE"});
       if (!response.ok) {
         const info = await response.json().catch(()=>({}));
-        throw Error(response.status===403 ? "Use the same browser and domain that started this download." :
+        throw Error(response.status===403 ? "Use the browser profile that started this download." :
           info.detail || "Unable to remove this item.");
       }
       showNotification(dismiss ? "Entry dismissed" : "Media removed","success");
@@ -893,7 +893,7 @@ async function updateStorageInfo() {
       const { free_gb, total_gb, used_percent } = data.storage;
       const el = document.getElementById("storage-info");
       if (el) {
-        el.innerHTML = `<span class="stat-pill-icon">💾</span> <span>${free_gb} GB free / ${total_gb} GB (${used_percent}%)</span>`;
+        el.innerHTML = `<span class="stat-pill-icon">💾</span> <span>Server disk · ${free_gb} GB free / ${total_gb} GB (${used_percent}% used)</span>`;
         if (used_percent > 90) el.style.borderColor = "var(--danger)";
         else if (used_percent > 75) el.style.borderColor = "var(--warning)";
         else el.style.borderColor = "var(--border-subtle)";

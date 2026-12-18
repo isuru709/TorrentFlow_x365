@@ -209,7 +209,15 @@ window.studio=(()=>{
       if(["json","srt","vtt","ass","txt"].includes(ext))actions.append(button("Preview",()=>inspect(j)));
       if(["srt","vtt"].includes(ext))actions.append(button("Sync",()=>{go("subs");g("sub-list").value=j.id;g("load-sub").click()}));
       if(full){
-        actions.append(button("Tools",()=>{go("tools");g("first").value=j.id}),button("Share",()=>share(j)),
+        if(playable||["srt","vtt","ass","gif","mka"].includes(ext)){
+          actions.append(button("Tools",()=>{
+            g("op").value="inspect";
+            go("tools");
+            g("first").value=j.id;
+            render();
+          }));
+        }
+        actions.append(button("Share",()=>share(j)),
           button("SHA-256",()=>dialog(el("h3","SHA-256"),el("p",j.digest))));
         if(data.cloud)actions.append(button("Archive",()=>task([j.id],"archive")));
         if(data.jobs.some(a=>a.id!==j.id&&a.digest===j.digest&&a.state==="ready"))d.append(el("small","DUPLICATE CONTENT"));
@@ -235,7 +243,7 @@ window.studio=(()=>{
   }
   function render(){
     if(!data.limit)return;
-    const jobs=data.jobs,ready=jobs.filter(j=>j.state==="ready");
+    const jobs=data.jobs.filter(j=>j.state!=="removed"),ready=jobs.filter(j=>j.state==="ready");
     for(const key of selected)if(!ready.some(j=>j.id===key))selected.delete(key);
     const all=[...ready,...downloaded],op=val("op");
     const video=j=>/\.(mp4|m4v|mkv|avi|webm|mov)$/i.test(j.name);
@@ -258,7 +266,7 @@ window.studio=(()=>{
     const list=(id,arr)=>g(id).replaceChildren(...(arr.length?arr.map(j=>card(j,id==="files")):[el("p","No matching files or jobs yet.")]));
     if(page==="home"){
       const stats=[["Active torrents",data.health?.active_torrents??0],["Media jobs",data.health?.active_media_jobs??0],
-        ["Ready in Files",ready.length],["Studio queue",jobs.filter(j=>["queued","running","paused"].includes(j.state)).length],["Failed jobs",jobs.filter(j=>j.state==="failed").length],["Studio storage",formatBytes(data.used)],["Free disk",(data.health?.storage?.free_gb??"–")+" GB"],
+        ["Ready in Files",ready.length],["Studio queue",jobs.filter(j=>["queued","running","paused"].includes(j.state)).length],["Failed jobs",jobs.filter(j=>j.state==="failed").length],["Studio usage",formatBytes(data.used)+" / "+formatBytes(data.limit)],["Server disk free",(data.health?.storage?.free_gb??"–")+" GB"],
         ["Today · direct",formatBytes(jobs.filter(j=>j.kind==="Direct"&&new Date(j.created*1000).toDateString()===new Date().toDateString()).reduce((s,j)=>s+j.size,0))]];
       g("metrics").replaceChildren(...stats.map(([label,value])=>{let x=el("div",label,"tf-stat");x.append(el("b",value));return x}));
       list("recent",jobs.slice(0,4));
@@ -279,7 +287,7 @@ window.studio=(()=>{
         list("files",arr);
       }
     }
-    g("config").textContent=["Public access","S3 "+(data.cloud?"on":"off"),"Translation "+(data.translate?"on":"off"),
+    g("config").textContent=["Public access","Studio "+formatBytes(data.used)+" used of "+formatBytes(data.limit),"S3 "+(data.cloud?"on":"off"),"Translation "+(data.translate?"on":"off"),
       "Peak app memory "+formatBytes(data.memory),"System load "+data.load,"Uptime "+formatETA(Math.floor(data.uptime)),
       "Disk reserve "+formatBytes(data.reserve),"Retention "+data.ttl/3600+" h"].join(" · ");
   }
