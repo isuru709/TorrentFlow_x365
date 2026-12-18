@@ -113,7 +113,8 @@ def direct_capacity(n):
 def direct_response(j,offset):
     url = j.url
     if urlsplit(url).hostname != drive.HOST:
-        return request(url,offset,j.tag)
+        from . import file_links
+        return file_links.response(j,offset)
     for attempt in range(2):
         c,r,u = request(url,offset,j.tag)
         try:
@@ -187,8 +188,9 @@ def direct(j):
             raise Problem(f"Source returned HTTP {r.status}.")
         if r.getheader("Content-Encoding","identity").lower()!="identity":
             raise Problem("The source requires a compressed transport.")
-        if r.getheader("Content-Type","").lower().startswith("text/html"):
-            raise Problem("This is a web page. Use a direct file link or Media Downloader.")
+        from .file_links import is_page
+        if is_page(r):
+            raise Problem("The provider returned a web page. Use a public download link.")
         etag=r.getheader("ETag","")
         tag=etag if etag.startswith('"') else r.getheader("Last-Modified")
         length=int(r.getheader("Content-Length") or 0)
@@ -207,7 +209,7 @@ def direct(j):
         msg=Message()
         msg["Content-Disposition"]=r.getheader("Content-Disposition","")
         j.name=clean(msg.get_filename() or unquote(u.path.split("/")[-1]) or "download")
-        if (j.parallel and not offset and not j.rate and j.total>=16*1048576 and etag.startswith('"')
+        if (j.parallel and u.geturl()==j.url and not offset and not j.rate and j.total>=16*1048576 and etag.startswith('"')
                 and r.getheader("Accept-Ranges","").lower()=="bytes" and parallel(j,r)):
             return
         j.size=offset
@@ -273,6 +275,9 @@ class Job:
             self.digest=sha.hexdigest()
             self.part.rename(self.file)
             self.expires=time.time()+TTL
+            if self.kind=="Direct" and self.url and "#" in self.url:
+                # Do not keep fragment keys after the job has been verified.
+                self.url=""
             self.state="ready"
             self.message=""
 
@@ -322,7 +327,9 @@ def loop():
         except Stop:
             j.state="paused" if j.action=="pause" else "cancelled"
         except Exception as exc:
-            j.message=str(exc) if isinstance(exc,Problem) else "Operation failed. Check the source, storage and format."
+            j.message=str(exc) if isinstance(exc,Problem) else (
+                "Transfer interrupted. Check provider availability and disk space, then retry."
+                if j.kind=="Direct" else "Operation failed. Check the source, storage and format.")
             j.state="failed"
         finally:
             j.speed=0

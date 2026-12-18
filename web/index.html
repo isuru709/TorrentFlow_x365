@@ -9,7 +9,7 @@
 
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
     <link rel="stylesheet" href="styles.css">
-    <link rel="stylesheet" href="studio.css?v=30">
+    <link rel="stylesheet" href="studio.css?v=31">
 </head>
 <body>
 <div id="tf-shade" hidden></div>
@@ -82,13 +82,14 @@
 </section>
 <section data-page="direct" hidden>
  <small>BACKGROUND TRANSFERS</small><h2>Direct links</h2>
- <div class="tf-box"><textarea rows="4" id="tf-links" placeholder="Public file or Google Drive file share, one link per line" aria-label="File links"></textarea>
+ <div class="tf-box"><textarea rows="4" id="tf-links" placeholder="Public file or sharing link, one per line" aria-label="File links"></textarea>
  <div class="tf-row"><label>Start after (min)<input type="number" id="tf-delay" value="0" min="0" max="10080"></label>
  <label>Limit (KiB/s, 0 for unlimited)<input type="number" min="0" id="tf-rate" value="0"></label>
  <label>Priority<select id="tf-priority"><option value="0">Normal</option><option value="5">High</option></select></label>
  <label><input type="checkbox" id="tf-parallel"> Use two connections if permitted (unlimited rate only)</label><button class="tf-primary" id="tf-queue">Add to queue</button></div>
  <label><input type="checkbox" id="tf-unscanned"> Allow Google Drive’s large-file confirmation for trusted files that Drive cannot scan</label>
- <p>Drive files must allow download without signing in. Folders and Google Docs are unsupported.</p>
+ <p>Use public files from MEGA, Google Drive, Dropbox, OneDrive, MediaFire or a direct HTTP(S) link. Folders and sign-in pages are unsupported.</p>
+ <p>MEGA requires the full link including # and its key. The server decrypts the file and everyone here can download it. Only submit files meant to be public.</p>
  <p id="tf-limits"></p></div>
  <div class="tf-row"><h3>Transfer queue</h3><button data-go="files">Open files</button></div><div id="tf-transfers"></div>
 </section>
@@ -284,8 +285,8 @@
         </div>
     </div>
 
-    <script src="app.js?v=30"></script>
-    <script src="subtitles.js?v=30"></script>
-    <script src="studio.js?v=30"></script>
+    <script src="app.js?v=31"></script>
+    <script src="subtitles.js?v=31"></script>
+    <script src="studio.js?v=31"></script>
 </body>
 </html>

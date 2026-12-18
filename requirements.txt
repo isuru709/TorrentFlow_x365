@@ -12,3 +12,5 @@ streamlink
 gallery-dl
 segno>=1.6,<2
 boto3>=1.34,<2
+
+cryptography>=44

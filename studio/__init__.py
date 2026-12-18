@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, RedirectResponse
 from pydantic import BaseModel,Field
-from . import transfers as t,tools,access,drive
+from . import transfers as t,tools,access,drive,file_links,mega_file
 from .playback import MIME
 from .catalog import Catalog
 from .transfers import Job, Problem
@@ -61,13 +61,14 @@ def direct(data:Link):
     url=data.url.strip()
     u=t.validate(url)
     try:
-        url=drive.normalize(url)
+        url=file_links.normalize(url)
     except drive.DriveError as e:
         raise Problem(str(e)) from None
-    j=Job(u.hostname,"Direct",t.direct,data.delay,data.priority)
+    mega = u.hostname.removeprefix("www.") in mega_file.HOSTS
+    j=Job(u.hostname,"Direct",mega_file.download if mega else t.direct,data.delay,data.priority)
     j.allow_unscanned=data.allow_unscanned
     j.url=url
-    j.parallel=data.parallel and not url.startswith(drive.DOWNLOAD)
+    j.parallel=data.parallel and not mega and not url.startswith(drive.DOWNLOAD)
     j.rate=data.rate*1024
     return t.add(j)
 

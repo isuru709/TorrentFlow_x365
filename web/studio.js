@@ -96,7 +96,8 @@ window.studio=(()=>{
       media:button("Media downloader",()=>{setMedia(s);go("media")}),
       sub:button("Get subtitles",()=>{g("links").value=s;go("direct")})
     };
-    const first=["drive.google.com","drive.usercontent.google.com"].includes(u.hostname)?"direct":["srt","vtt","ass"].includes(ext)?"sub":/^(mp4|mov|mp3|m3u8|mpd|webm|ogg|wav)$/.test(ext)?"play":
+    const share=["drive.google.com","drive.usercontent.google.com","mega.nz","mega.co.nz","mega.app","mega.io","dropbox.com","mediafire.com","1drv.ms","onedrive.live.com","github.com","gitlab.com","huggingface.co"].includes(u.hostname.replace(/^www[.]/,""));
+    const first=share?"direct":["srt","vtt","ass"].includes(ext)?"sub":/^(mp4|mov|mp3|m3u8|mpd|webm|ogg|wav)$/.test(ext)?"play":
       /^(zip|gz|iso|pdf|rar|7z|tar|bin|exe|deb|apk|mkv|jpg|png)$/.test(ext)?"direct":"media";
     choices[first].className="tf-primary";
     target.append(choices[first],...Object.entries(choices).filter(([k])=>k!==first&&k!=="sub").map(([,b])=>b));
@@ -108,7 +109,7 @@ window.studio=(()=>{
     const errors=[],remaining=[];
     for(const url of urls){
       try{await api("/studio/direct",{url,allow_unscanned:g("unscanned").checked,parallel:g("parallel").checked,delay:Math.round(+val("delay")*60),rate:+val("rate"),priority:+val("priority")})}
-      catch(e){errors.push(e.message);remaining.push(url)}
+      catch(e){errors.push("Link "+(urls.indexOf(url)+1)+" · "+e.message);remaining.push(url)}
     }
     g("unscanned").checked=false;
     g("links").value=remaining.join("\n");await refresh();
