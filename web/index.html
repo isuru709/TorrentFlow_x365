@@ -96,7 +96,7 @@
             <section class="add-torrent" id="media-add-section">
                 <div class="section-header">
                     <h2>Add Media URL</h2>
-                    <span class="section-hint">Supports YouTube, Twitter, TikTok, etc.</span>
+                    <span class="section-hint">Paste a link, then save the file when processing finishes.</span>
                 </div>
                 <div class="input-group">
                     <div class="input-wrapper">
@@ -107,32 +107,13 @@
                         <button class="input-paste-btn" id="media-paste-btn" title="Paste from clipboard" onclick="pasteMediaUrl()">📋</button>
                     </div>
                     <button class="btn btn-primary" id="download-media-btn" onclick="directMediaDownload()">
-                        <span class="btn-icon">⬇</span> Download on server
+                        <span class="btn-icon">⬇</span> Download
                     </button>
                 </div>
                 <div class="options-row" style="margin-top:10px;">
                     <label class="checkbox-label" style="display:flex; align-items:center; gap:8px;">
                         <input type="checkbox" id="media-playlist-check"> Download full playlist (up to 50 items)
                     </label>
-                </div>
-                <div id="device-panel" style="margin-top:16px;border-top:1px solid #8885;padding-top:16px">
-                    <strong>Download to this device</strong>
-                    <p style="margin:6px 0 12px;font-size:0.9rem">Use your own connection and save to Downloads/TorrentFlow. Start the desktop helper first.</p>
-                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                        <select aria-label="Device quality" id="device-quality" style="padding:10px;border-radius:8px;color:#eef;background:#22263b">
-                            <option value="best">Best video + audio</option>
-                            <option value="1080">Up to 1080p</option>
-                            <option value="720">Up to 720p</option>
-                            <option value="480">Up to 480p</option>
-                            <option value="audio">Audio only</option>
-                        </select>
-                        <label><input id="device-subs" type="checkbox"> English subtitles if available</label>
-                        <button class="btn" type="button" onclick="deviceMedia.connect()">Connect</button>
-                        <button class="btn btn-primary" type="button" id="device-start" onclick="deviceMedia.submit()">Download to this device</button>
-                        <span id="device-stop" hidden><button class="btn" type="button" onclick="deviceMedia.stop()">Cancel</button></span>
-                        <span id="device-retry" hidden><button class="btn" type="button" onclick="deviceMedia.retry()">Retry last device job</button></span>
-                    </div>
-                    <output id="device-status" aria-live="polite" style="display:block;overflow-wrap:anywhere;margin-top:10px"></output>
                 </div>
                 <div id="media-probe-result" style="display:none; margin-top:15px; background:rgba(0,0,0,0.2); padding:15px; border-radius:8px;">
                     <!-- Populated by JS -->
@@ -169,6 +150,6 @@
         </div>
     </div>
 
-    <script src="app.js?v=11"></script>
+    <script src="app.js?v=12"></script>
 </body>
 </html>

@@ -1101,99 +1101,6 @@ async function pasteMediaUrl() {
   }
 }
 
-// Device downloads stay on this computer. Only user actions can start them.
-const deviceMedia = (() => {
-  const el = id => document.getElementById("device-" + id);
-  const pending = new Map();
-  let code = "", timer, active = "", last = null, busy = false;
-  const say = text => { el("status").textContent = text; };
-  function clean(input) {
-    const u = new URL(input);
-    if (u.protocol !== "https:" || u.username || u.password || u.port || !u.hostname.includes("."))
-      throw Error("Use a public HTTPS media link.");
-    return u.href;
-  }
-  async function request(action, body = {}) {
-    if (!code) code = (prompt("Enter the pairing code printed by the TorrentFlow device helper.") || "").trim();
-    if (!code) throw Error("Start the device helper and enter its code.");
-    let res;
-    try {
-      res = await fetch("http://127.0.0.1:48766/" + action, {
-        method: "POST", headers: { "Content-Type": "application/json", "X-TF-Device": code },
-        body: JSON.stringify(body), credentials: "omit", redirect: "error",
-        referrerPolicy: "no-referrer", signal: AbortSignal.timeout(12000),
-      });
-    } catch {
-      throw Error("Cannot reach the device helper. Start it on this computer and allow local network access.");
-    }
-    if (res.status === 403) { code = ""; throw Error("Pairing expired. Reconnect with the current code."); }
-    const data = await res.json();
-    if (!res.ok) throw Error(data.error || "Device request failed.");
-    return data;
-  }
-  function draw(data) {
-    clearTimeout(timer);
-    active = data.running ? data.id : "";
-    el("stop").hidden = !active;
-    el("retry").hidden = !last || !!active || data.success;
-    el("start").disabled = !!active;
-    say(data.message);
-    if (active) timer = setTimeout(connect, 1400);
-  }
-  async function connect() {
-    try { draw(await request("status")); } catch (e) { say(e.message); }
-  }
-  async function start(input, playlist) {
-    if (busy || active) return say("A device job is active. Wait or cancel it first.");
-    busy = true;
-    try {
-      const url = clean(input);
-      const quality = el("quality").value;
-      const subs = el("subs").checked && quality !== "audio";
-      if (!confirm("Download " + (playlist ? "up to 50 items" : "one item") +
-        " to this computer from " + new URL(url).hostname + "?\n" +
-        "Format: " + quality + (subs ? " with English subtitles if available" : "") +
-        "\nOnly download media you have permission to save.")) return;
-      last = { url, playlist };
-      el("retry").hidden = false;
-      say("Connecting to your computer…");
-      draw(await request("start", { url, quality, subs, playlist }));
-    } catch (e) { say(e.message); } finally { busy = false; }
-  }
-  function remember(id, url, playlist) {
-    if (!id) return;
-    try {
-      if (pending.size >= 200) pending.delete(pending.keys().next().value);
-      pending.set(id, { url: clean(url), playlist: !!playlist });
-    } catch { /* Unsupported device link. The cloud job is unchanged. */ }
-  }
-  function render(card, job) {
-    const item = pending.get(job.id);
-    const previous = card.querySelector(".tf-local-fallback");
-    if (!item || job.state !== "error") { previous?.remove(); return; }
-    if (previous) return;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn btn-primary tf-local-fallback";
-    button.style.marginTop = "10px";
-    button.textContent = "Retry on this device";
-    button.onclick = () => {
-      el("panel").scrollIntoView({block:"center"});
-      start(item.url, item.playlist);
-    };
-    card.appendChild(button);
-  }
-  return { remember, render, connect,
-    submit: () => start(document.getElementById("media-url-input").value.trim(),
-      document.getElementById("media-playlist-check").checked),
-    retry: () => last && start(last.url, last.playlist),
-    async stop() {
-      if (!active) return;
-      try { draw(await request("cancel", { id: active })); } catch (e) { say(e.message); }
-    }
-  };
-})();
-
 async function directMediaDownload() {
   const url = document.getElementById("media-url-input").value.trim();
   if (!url) return showNotification("Please enter a URL", "error");
@@ -1238,7 +1145,6 @@ async function startMediaDownload(
     });
     const data = await res.json();
     if (res.ok) {
-      deviceMedia.remember(data.job_id, url, overridePlaylist || is_playlist);
       showNotification("Download started", "success");
       document.getElementById("media-probe-result").style.display = "none";
       document.getElementById("media-url-input").value = "";
@@ -1282,7 +1188,23 @@ function updateMediaList(jobs) {
       card = tempDiv.firstElementChild;
       container.appendChild(card);
     }
-    deviceMedia.render(card, job);
+    // Keep provider failures visible without requiring visitor software.
+    let notice = card.querySelector(".media-failure");
+    if (job.state === "error") {
+      if (!notice) {
+        notice = document.createElement("p");
+        notice.className = "media-failure";
+        notice.style.cssText = "margin-top:10px;overflow-wrap:anywhere;flex-basis:100%";
+        card.appendChild(notice);
+      }
+      const message = String(job.error_message || "").trim();
+      const reason = /authentication|sign in|not a bot/i.test(message)
+        ? "The provider requires sign-in for this video. TorrentFlow could not download it."
+        : message.slice(0, 240) || "Download failed. Check the link and try again.";
+      if (notice.textContent !== reason) notice.textContent = reason;
+    } else {
+      notice?.remove();
+    }
   });
 
   Object.values(existingJobs).forEach((element) => {
